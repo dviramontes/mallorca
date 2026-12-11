@@ -140,6 +140,7 @@ BPM_MAX :: 300
 App :: struct {
 	grid:         orca.Grid,
 	file_name:    string,
+	autosave_elapsed: f32,
 	cursor_x:     int,
 	cursor_y:     int,
 	status_msg:   string, // transient message shown in the status bar
@@ -532,6 +533,7 @@ main :: proc() {
 				}
 			}
 			update_sim(&app)
+			update_autosave(&app, k2.get_frame_time())
 			update_blink(&app)
 			tick_status(&app)
 
@@ -1383,7 +1385,18 @@ update_sim :: proc(app: ^App) {
 	}
 }
 
-save :: proc(app: ^App) {
+AUTOSAVE_SECONDS :: f32(5)
+
+// Independent of the simulation clock: paused sketches are saved too.
+update_autosave :: proc(app: ^App, elapsed: f32) {
+	app.autosave_elapsed += elapsed
+	if app.autosave_elapsed >= AUTOSAVE_SECONDS {
+		app.autosave_elapsed = 0
+		save(app, automatic = true)
+	}
+}
+
+save :: proc(app: ^App, automatic := false) {
 	if app.file_name == "" {
 		app.file_name = DEFAULT_FILE_NAME
 	}
@@ -1391,7 +1404,7 @@ save :: proc(app: ^App) {
 	err := os.write_entire_file(app.file_name, data)
 	if err != nil {
 		set_status(app, fmt.aprintf("save failed: %v", err))
-	} else {
+	} else if !automatic {
 		set_status(app, fmt.aprintf("saved %s", app.file_name))
 	}
 }

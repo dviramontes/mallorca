@@ -145,6 +145,12 @@ Undo steps back through recent edits (glyph entry, clear, cut, paste, resize). T
 position, frame, BPM, playback state, and an `ins` flag while insert mode is
 on. A green window border indicates that the simulation is playing.
 
+The current grid autosaves every five seconds, during playback and while
+paused, to the opened file (or `untitled.orca` for a new sketch). Like manual
+save, this captures the current simulation state. Successful autosaves are
+silent; write errors appear in the status line. `Cmd/Ctrl` + `S` still saves
+immediately.
+
 ## MIDI output
 
 On launch Mallorca publishes a virtual CoreMIDI source named **mallorca** and,
