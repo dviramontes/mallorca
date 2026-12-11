@@ -91,6 +91,7 @@ DIM :: k2.Color{0x50, 0x50, 0x50, 0xff}
 RULER :: k2.Color{0x88, 0x88, 0x88, 0xff}
 STATUS :: k2.Color{0xb0, 0xb0, 0xb0, 0xff}
 SECONDARY :: k2.Color{0xe3, 0x7f, 0x9a, 0xff} // pink; matches web text-secondary
+ARGUMENT_HINT :: k2.Color{0xff, 0xbe, 0x5a, 0xff} // amber; distinguishes argument help
 CURSOR_BG :: SECONDARY
 CURSOR_FG :: k2.Color{0x17, 0x17, 0x17, 0xff}
 
@@ -564,6 +565,7 @@ main :: proc() {
 			draw_hover_readout(
 				hud,
 				disp,
+				view.marks if has_view else app.marks,
 				font_italic,
 				layout,
 				app.cursor_x,
@@ -1786,8 +1788,8 @@ hover_cell :: proc(grid: orca.Grid, layout: Layout) -> (cx, cy: int) {
 	return cx, cy
 }
 
-// M10: show the operator beneath the mouse, falling back to the keyboard edit
-// cursor when the pointer is not on an operator. The fallback is disabled while
+// Show the operator or argument beneath the mouse, falling back to the keyboard
+// edit cursor when the pointer has no hint. The fallback is disabled while
 // viewing another player's grid because the local edit cursor is not displayed
 // there. Drawn on its own line just above the status bar (right-aligned) so a
 // long status line can't cover it. `font` is the bundled italic face (see
@@ -1799,6 +1801,7 @@ hover_cell :: proc(grid: orca.Grid, layout: Layout) -> (cx, cy: int) {
 draw_hover_readout :: proc(
 	hud: f32,
 	grid: orca.Grid,
+	marks: []orca.Mark,
 	font: k2.Font,
 	layout: Layout,
 	cursor_x, cursor_y: int,
@@ -1806,8 +1809,9 @@ draw_hover_readout :: proc(
 ) {
 	cx, cy := hover_cell(grid, layout)
 	name := ""
+	is_argument := false
 	if cx >= 0 {
-		name = operator_name(orca.grid_get(grid, cx, cy))
+		name, is_argument = cell_hint(grid, marks, cx, cy)
 	}
 	if name == "" &&
 	   cursor_fallback &&
@@ -1815,17 +1819,23 @@ draw_hover_readout :: proc(
 	   cursor_x < grid.width &&
 	   cursor_y >= 0 &&
 	   cursor_y < grid.height {
-		name = operator_name(orca.grid_get(grid, cursor_x, cursor_y))
+		name, is_argument = cell_hint(grid, marks, cursor_x, cursor_y)
 	}
 	if name == "" {
 		return
 	}
 	size := hud
 	w := k2.measure_text(name, size, font).x
+	available := max(f32(k2.get_screen_width()) - 2 * MARGIN, f32(1))
+	if w > available {
+		size *= available / w
+		w = k2.measure_text(name, size, font).x
+	}
 	x := f32(k2.get_screen_width()) - MARGIN - w
 	// Row 2, sharing it with the peer legend, which is left-aligned.
 	y := status_row_y(hud, 2)
-	k2.draw_text(name, {x, y}, size, SECONDARY, font)
+	color := ARGUMENT_HINT if is_argument else SECONDARY
+	k2.draw_text(name, {x, y}, size, color, font)
 }
 
 // Muted fill behind the selected rectangle, drawn under the glyphs.

@@ -151,6 +151,16 @@ save, this captures the current simulation state. Successful autosaves are
 silent; write errors appear in the status line. `Cmd/Ctrl` + `S` still saves
 immediately.
 
+The bottom-right readout explains the operator or argument under the mouse,
+falling back to the edit cursor when the mouse has no hint. Argument hints
+include their owning operator, name, and purpose: for example, a generator's
+second parameter explains its vertical destination offset. Source letters in
+an operator's input are described as data rather than unrelated operators.
+Argument hints use amber text; operator names retain their usual color. MIDI
+and other event hints stay visible on both trigger and non-trigger ticks.
+Hovering over `:` or `%` shows the MIDI argument order: channel, octave, note,
+velocity, length. Hover each following cell for its individual explanation.
+
 ## MIDI output
 
 On launch Mallorca publishes a virtual CoreMIDI source named **mallorca** and,
