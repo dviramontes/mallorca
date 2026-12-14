@@ -217,7 +217,6 @@ request guidance.
 ```text
 assets/          bundled fonts (regular + italic for the hover readout)
 examples/        example .orca grids
-patches/         local patches applied to the pinned karl2d revision
 src/core/        grid, marks, events, and simulation engine
 src/main.odin    window, editor, clock, rendering, and file I/O
 src/midi.odin    CoreMIDI output and channel routing

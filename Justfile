@@ -6,7 +6,7 @@ default:
     @just --list
 
 # pinned karl2d revision (update deliberately)
-karl2d_rev := "409390f8629132a56446dd744943e4ac2858070e"
+karl2d_rev := "5e7546f976934c6fdfac979cef54271a10147086"
 
 # the fofoca cargo workspace (p2p rooms, see docs/p2p-protocol.md). Its own repo
 # since the extraction; cloned into fofoca/ by `just setup`, same as karl2d.
@@ -21,12 +21,10 @@ fofoca_manifest := "fofoca/Cargo.toml"
 # clone the two vendored dependencies at their pinned revisions
 setup:
     test -d karl2d || git clone {{karl2d_repo}} karl2d
+    git -C karl2d fetch --quiet origin
+    # Only undo the exact modifier patch left by older setups. Preserve custom edits.
+    if [ "$(git -C karl2d hash-object platform_mac.odin)" = b9ccb4097e490ffda9e94c3af5f4ed770fc35cdf ]; then git -C karl2d restore --worktree platform_mac.odin; fi
     git -C karl2d checkout --detach {{karl2d_rev}}
-    # `checkout --detach` keeps local modifications, so the patch survives a
-    # re-run and applying it again fails. If it reverses cleanly it is already
-    # in place — skip. Without this, `setup` is a one-shot recipe.
-    git -C karl2d apply --reverse --check ../patches/karl2d-mac-modifier-keys.patch 2>/dev/null \
-      || git -C karl2d apply ../patches/karl2d-mac-modifier-keys.patch
     test -d fofoca || git clone {{fofoca_repo}} fofoca
     git -C fofoca fetch --quiet origin
     git -C fofoca checkout --detach --quiet {{fofoca_rev}}
