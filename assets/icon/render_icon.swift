@@ -1,18 +1,6 @@
-// render_icon.swift — draws the Mallorca island icon with CoreGraphics and
-// writes every required .iconset PNG size. No SVG rasterizer is installed on
-// the build machine, so this is the reproducible source that renders the same
-// scene described in island.svg.
-//
-// Usage:  swift render_icon.swift <output.iconset dir>
-//
-// Produces icon_16x16.png ... icon_512x512@2x.png at the pixel sizes Apple's
-// iconutil expects, then `iconutil -c icns` turns the folder into a .icns.
-// `just icon` runs both steps.
-//
-// island.svg describes the scene alone. The margin around it belongs to macOS,
-// not to the artwork: an app icon is a rounded square covering ~80.5% of a
-// transparent canvas, with a shadow below it, and makeImage() adds that.
-
+// Render the ASCII island with the editor's bundled JetBrains Mono.
+// Run with just icon. The optional second argument exports outlined SVG.
+import CoreText
 import Foundation
 import CoreGraphics
 import ImageIO
@@ -25,87 +13,73 @@ func hex(_ h: UInt32, _ a: CGFloat = 1) -> CGColor {
             alpha: a)
 }
 
-// Draw the scene into a 1024x1024 coordinate space (y-down like the SVG).
-// The context is set up flipped so these coordinates match island.svg.
-func drawIcon(_ ctx: CGContext) {
-    let S: CGFloat = 1024
+let fontURL = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+    .deletingLastPathComponent().appendingPathComponent("JetBrainsMono-Regular.ttf")
+let face = CGFont(CGDataProvider(url: fontURL as CFURL)!)!
+let font = CTFontCreateWithGraphicsFont(face, 1000, nil, nil)
+let night: UInt32 = 0x141923
+let mint: UInt32 = 0x5cf3c3
+let amber: UInt32 = 0xffbe5a
+let foam: UInt32 = 0x39cde7
+let sand: UInt32 = 0xffe3bb
 
-    func roundedRect(_ x: CGFloat, _ y: CGFloat, _ w: CGFloat, _ h: CGFloat, _ r: CGFloat) -> CGPath {
-        CGPath(roundedRect: CGRect(x: x, y: y, width: w, height: h), cornerWidth: r, cornerHeight: r, transform: nil)
+// Position by ink bounds so slashes meet across rows and the asterisk sits
+// above the horizon. All shapes come from the font, including the waves.
+struct Ink {
+    let path: CGPath
+    let color: UInt32
+    let weight: CGFloat
+}
+
+func island(size: Int) -> [Ink] {
+    var ink: [Ink] = []
+    let small = size <= 32
+    func stamp(_ char: Unicode.Scalar, _ x: CGFloat, _ y: CGFloat,
+               _ width: CGFloat, _ height: CGFloat, _ color: UInt32) {
+        var code = UniChar(char.value), glyph = CGGlyph()
+        precondition(CTFontGetGlyphsForCharacters(font, &code, &glyph, 1))
+        let outline = CTFontCreatePathForGlyph(font, glyph, nil)!
+        let box = outline.boundingBoxOfPath
+        let sx = width / box.width, sy = height / box.height
+        var t = CGAffineTransform(a: sx, b: 0, c: 0, d: -sy,
+                                  tx: x - sx * box.midX, ty: y + sy * box.midY)
+        ink.append(Ink(path: outline.copy(using: &t)!, color: color,
+                       weight: size == 16 ? 34 : small ? 20 : size == 64 ? 10 : 5))
     }
-    func fill(_ path: CGPath, _ color: CGColor) {
-        ctx.addPath(path); ctx.setFillColor(color); ctx.fillPath()
+    // A palm made of two fans of slash, pipe and backslash.
+    let center: CGFloat = 389
+    stamp("\\", center - 100, 272, 185, 137, mint)
+    stamp("|", center, 235, 37, 196, mint)
+    stamp("/", center + 100, 272, 185, 137, mint)
+    stamp("/", center - 97, 411, 182, 139, mint)
+    stamp("\\", center + 97, 411, 182, 139, mint)
+    stamp("-", center - 166, 339, 228, 37, mint)
+    stamp("-", center + 166, 339, 228, 37, mint)
+    stamp("|", center, 506, 45, 331, sand)
+    stamp("*", 789, 241, small ? 163 : 150, small ? 173 : 158, amber)
+    stamp("_", center, 674, 375, 37, sand)
+    if small {
+        for x: CGFloat in [285, 512, 739] { stamp("~", x, 813, 193, 65, foam) }
+    } else {
+        for x: CGFloat in [174, 343, 512, 681, 850] { stamp("~", x, 796, 145, 56, foam) }
+        for x: CGFloat in [680, 849] { stamp("~", x, 675, 145, 56, foam) }
+        stamp("+", 752, 490, 59, 59, sand)
+        stamp(".", 855, 425, 26, 26, foam)
     }
-    func ellipse(_ cx: CGFloat, _ cy: CGFloat, _ rx: CGFloat, _ ry: CGFloat, _ color: CGColor) {
-        let r = CGRect(x: cx - rx, y: cy - ry, width: rx * 2, height: ry * 2)
-        ctx.setFillColor(color); ctx.fillEllipse(in: r)
+    return ink
+}
+
+func drawIcon(_ ctx: CGContext, size: Int) {
+    ctx.setFillColor(hex(night))
+    ctx.fill(CGRect(x: 0, y: 0, width: 1024, height: 1024))
+    ctx.setLineJoin(.round)
+    for part in island(size: size) {
+        ctx.setFillColor(hex(part.color))
+        ctx.setStrokeColor(hex(part.color))
+        ctx.setLineWidth(part.weight)
+        ctx.addPath(part.path)
+        ctx.drawPath(using: .fillStroke)
     }
-
-    // background (deep Orca night) and sky band. Both run to the scene edge:
-    // makeImage() clips to the icon's squircle, so painting our own corners
-    // here would only fight it and leave gaps where the two disagree.
-    fill(roundedRect(0, 0, S, S, 0), hex(0x1a1a1a))
-    fill(roundedRect(0, 0, S, 620, 0), hex(0x22242e))
-
-    // sun / moon
-    ellipse(760, 250, 90, 90, hex(0xe8d9a8))
-
-    // sea
-    fill(roundedRect(0, 600, S, 424, 0), hex(0x2f6f7a))
-    fill(roundedRect(0, 600, S, 60, 0), hex(0x3f8b96))
-    // re-clip bottom corners to the rounded square by overpainting the mask:
-    // simplest is to intersect a rounded-rect clip before sea. Redo with clip:
-
-    // island sand mound
-    ellipse(512, 720, 320, 130, hex(0xd9c48a))
-    ellipse(512, 700, 230, 95, hex(0xe6d29a))
-
-    // palm trunk
-    let trunk = CGMutablePath()
-    trunk.move(to: CGPoint(x: 498, y: 700))
-    trunk.addCurve(to: CGPoint(x: 450, y: 470), control1: CGPoint(x: 500, y: 620), control2: CGPoint(x: 470, y: 540))
-    trunk.addLine(to: CGPoint(x: 500, y: 470))
-    trunk.addCurve(to: CGPoint(x: 542, y: 700), control1: CGPoint(x: 520, y: 545), control2: CGPoint(x: 540, y: 625))
-    trunk.closeSubpath()
-    fill(trunk, hex(0x8a5a34))
-
-    // palm fronds. Each frond mirrors one SVG path:
-    //   M start  C c1a c1b tip   L back  Z
-    // i.e. a leaf that bows out from the crown to a tip and returns along a
-    // straight-ish back edge, giving a curved blade.
-    let green = hex(0x3fa66a)
-    func curveShape(_ start: CGPoint, _ c1: CGPoint, _ c2: CGPoint, _ tip: CGPoint, _ back: CGPoint) {
-        let p = CGMutablePath()
-        p.move(to: start)
-        p.addCurve(to: tip, control1: c1, control2: c2)
-        p.addLine(to: back)
-        p.closeSubpath()
-        fill(p, green)
-    }
-    // args: start, c1, c2, tip, back
-    // left low frond
-    curveShape(CGPoint(x: 470, y: 470), CGPoint(x: 380, y: 430), CGPoint(x: 300, y: 440),
-               CGPoint(x: 250, y: 480), CGPoint(x: 470, y: 500))
-    // right low frond
-    curveShape(CGPoint(x: 480, y: 470), CGPoint(x: 560, y: 430), CGPoint(x: 660, y: 440),
-               CGPoint(x: 720, y: 480), CGPoint(x: 480, y: 500))
-    // up frond
-    curveShape(CGPoint(x: 475, y: 470), CGPoint(x: 430, y: 380), CGPoint(x: 420, y: 300),
-               CGPoint(x: 450, y: 240), CGPoint(x: 490, y: 470))
-    // upper-right frond
-    curveShape(CGPoint(x: 478, y: 472), CGPoint(x: 540, y: 400), CGPoint(x: 620, y: 360),
-               CGPoint(x: 700, y: 360), CGPoint(x: 490, y: 480))
-    // upper-left frond
-    curveShape(CGPoint(x: 472, y: 472), CGPoint(x: 410, y: 400), CGPoint(x: 330, y: 360),
-               CGPoint(x: 250, y: 360), CGPoint(x: 460, y: 480))
-    // crown
-    ellipse(476, 466, 22, 22, hex(0x2f8a55))
-
-    // water glints
-    let glint = hex(0xbfe3e8, 0.7)
-    fill(roundedRect(150, 820, 90, 12, 6), glint)
-    fill(roundedRect(760, 860, 120, 12, 6), glint)
-    fill(roundedRect(360, 900, 70, 12, 6), glint)
 }
 
 // Margin between the canvas edge and the icon body, per canvas size, measured
@@ -173,12 +147,12 @@ func makeImage(size: Int) -> CGImage {
         ctx.setShadow(offset: .zero, blur: 0, color: nil)
     }
 
-    // clip everything to the rounded square so sea corners stay rounded
+    // clip everything to the rounded square to keep the edges clean
     ctx.addPath(shape); ctx.clip()
     // flip to SVG-style y-down coords, then scale the 1024 scene into the body
     ctx.translateBy(x: body.minX, y: body.maxY)
     ctx.scaleBy(x: body.width / 1024.0, y: -body.height / 1024.0)
-    drawIcon(ctx)
+    drawIcon(ctx, size: size)
     return ctx.makeImage()!
 }
 
@@ -204,4 +178,72 @@ for (name, px) in specs {
     let img = makeImage(size: px)
     writePNG(img, to: outDir.appendingPathComponent(name))
     print("wrote \(name) (\(px)px)")
+}
+
+// Outline the same glyphs for displays without the bundled font installed.
+func svgPath(_ ink: Ink) -> String {
+    var d = ""
+    ink.path.applyWithBlock { pointer in
+        let element = pointer.pointee
+        func point(_ i: Int) -> String {
+            let p = element.points[i]
+            return String(format: "%.2f %.2f ", locale: Locale(identifier: "en_US_POSIX"), Double(p.x), Double(p.y))
+        }
+        switch element.type {
+        case .moveToPoint: d += "M" + point(0)
+        case .addLineToPoint: d += "L" + point(0)
+        case .addQuadCurveToPoint: d += "Q" + point(0) + point(1)
+        case .addCurveToPoint: d += "C" + point(0) + point(1) + point(2)
+        case .closeSubpath: d += "Z"
+        @unknown default: fatalError("Unknown path element")
+        }
+    }
+    let color = String(format: "#%06x", ink.color)
+    return #"<path fill="\#(color)" stroke="\#(color)" stroke-width="\#(ink.weight)" d="\#(d)"/>"#
+}
+
+if args.count > 2 {
+    let svg = """
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" stroke-linejoin="round">
+    <title>Mallorca — ASCII island in JetBrains Mono</title>
+    <!-- Generated by render_icon.swift from the bundled font. -->
+    <rect width="1024" height="1024" rx="260" fill="#141923"/>
+    \(island(size: 1024).map(svgPath).joined(separator: "\n"))
+    </svg>
+    """
+    try svg.write(toFile: args[2], atomically: true, encoding: .utf8)
+}
+
+// The text lockup retains the font's natural fixed advance for every cell.
+if args.count > 3 {
+    let rows = [
+        #"   \|/    *  "#,
+        #"  --+--      "#,
+        #"   /|\   + . "#,
+        #"    |        "#,
+        #"  __|__  ~~~ "#,
+        #" ~~~~~~~~~~~ "#,
+        #"             "#,
+        #"  mallorca   "#,
+    ]
+    let folder = URL(fileURLWithPath: args[3], isDirectory: true)
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    try (rows.joined(separator: "\n") + "\n").write(to: folder.appendingPathComponent("mallorca.txt"), atomically: true, encoding: .utf8)
+    let mono = CTFontCreateWithGraphicsFont(face, 112, nil, nil)
+    let ctx = CGContext(data: nil, width: 1120, height: 1120, bitsPerComponent: 8,
+                        bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+                        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+    ctx.setFillColor(hex(night))
+    ctx.fill(CGRect(x: 0, y: 0, width: 1120, height: 1120))
+    for (r, row) in rows.enumerated() {
+        for (c, scalar) in row.unicodeScalars.enumerated() {
+            var code = UniChar(scalar.value), glyph = CGGlyph()
+            precondition(CTFontGetGlyphsForCharacters(mono, &code, &glyph, 1))
+            let color = r == 7 ? 0xf0f0ee : scalar == "*" ? amber : scalar == "~" || scalar == "." ? foam : r < 3 && c < 7 ? mint : sand
+            ctx.setFillColor(hex(color))
+            var pos = CGPoint(x: 560 + (CGFloat(c) - (r == 7 ? 6 : 6.5)) * 67.2, y: 900 - CGFloat(r) * 110)
+            CTFontDrawGlyphs(mono, &glyph, &pos, 1, ctx)
+        }
+    }
+    writePNG(ctx.makeImage()!, to: folder.appendingPathComponent("mallorca.png"))
 }

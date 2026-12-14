@@ -31,11 +31,7 @@ setup_menu_bar :: proc() {
 		ObjC.sel_registerName("performMiniaturize:"),
 		NS.AT("m"),
 	)
-	window_menu->addItemWithTitle(
-		NS.AT("Zoom"),
-		ObjC.sel_registerName("performZoom:"),
-		NS.AT(""),
-	)
+	window_menu->addItemWithTitle(NS.AT("Zoom"), ObjC.sel_registerName("performZoom:"), NS.AT(""))
 	full_screen_item := window_menu->addItemWithTitle(
 		NS.AT("Enter Full Screen"),
 		ObjC.sel_registerName("toggleFullScreen:"),

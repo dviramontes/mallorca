@@ -6,13 +6,18 @@ import "core:testing"
 @(test)
 test_click_cell_then_type :: proc(t: ^testing.T) {
 	cells := [6]u8{'a', 'b', 'c', 'd', 'e', 'f'}
-	app := App{
+	app := App {
 		grid = {width = 3, height = 2, cells = cells[:]},
 		sel_active = true,
 		blink = BLINK_INTERVAL,
 	}
 	defer clear_undo(&app)
-	layout := Layout{origin_x = 20, origin_y = 30, cell_w = 10, cell_h = 16}
+	layout := Layout {
+		origin_x = 20,
+		origin_y = 30,
+		cell_w   = 10,
+		cell_h   = 16,
+	}
 
 	click_cell(&app, layout, {19, 30})
 	click_cell(&app, layout, {50, 30})

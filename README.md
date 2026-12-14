@@ -1,5 +1,9 @@
 # Mallorca
 
+<p align="center">
+  <img src="assets/icon/mallorca.png" width="280" alt="Mallorca ASCII logo with a palm tree, sun, and waves">
+</p>
+
 Mallorca is a native [Odin](https://odin-lang.org/) port of
 [Orca](https://github.com/hundredrabbits/Orca), the esoteric livecoding
 sequencer. It uses [karl2d](https://github.com/karl-zylinski/karl2d) for a
