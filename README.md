@@ -1,5 +1,9 @@
 # Mallorca
 
+<p align="center">
+  <img src="assets/icon/mallorca.png" width="280" alt="Mallorca ASCII logo with a palm tree, sun, and waves">
+</p>
+
 Mallorca is a native [Odin](https://odin-lang.org/) port of
 [Orca](https://github.com/hundredrabbits/Orca), the esoteric livecoding
 sequencer. It uses [karl2d](https://github.com/karl-zylinski/karl2d) for a
@@ -9,6 +13,10 @@ jamming: one machine runs the native app as the **host** — owning the clock an
 MIDI output — while other people join the shared demo room from a browser and
 live-code together. See
 [Quickstart: hosting and joining a room](#quickstart-hosting-and-joining-a-room).
+
+Open the [code walkthrough](docs/walkthrough.html) locally in a browser to
+follow a cell edit through the VM to MIDI output. Use the arrow keys to move
+between slides and press `N` for presenter notes.
 
 > [!NOTE]
 > Mallorca is a work in progress and currently runs on macOS because that is
@@ -49,7 +57,7 @@ the project roadmap.
 ## Requirements
 
 - macOS for the current implementation
-- A recent [Odin compiler](https://odin-lang.org/docs/install/)
+- [Odin dev-2026-12](https://github.com/odin-lang/Odin/releases/tag/dev-2026-12) (`mise install odin`)
 - [just](https://github.com/casey/just)
 - [Elixir](https://elixir-lang.org/install.html) — only for network mode (the `server/` Phoenix app)
 
@@ -119,7 +127,7 @@ plays through its MIDI output. The dashboard at `http://localhost:4000/admin`
 
 | Input | Action |
 | --- | --- |
-| Arrow keys | Move the cursor |
+| Arrow keys or left-click a cell | Move the cursor, then type to replace the character |
 | `Shift` + arrow keys | Extend a rectangular selection |
 | Letters, digits, and operator symbols | Write a glyph at the cursor |
 | `Backspace`, `Delete`, or `.` | Clear the selection (or the current cell) |
@@ -213,7 +221,6 @@ request guidance.
 ```text
 assets/          bundled fonts (regular + italic for the hover readout)
 examples/        example .orca grids
-patches/         local patches applied to the pinned karl2d revision
 src/core/        grid, marks, events, and simulation engine
 src/main.odin    window, editor, clock, rendering, and file I/O
 src/midi.odin    CoreMIDI output and channel routing

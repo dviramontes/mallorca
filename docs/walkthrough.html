@@ -1,0 +1,320 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mallorca code walkthrough</title>
+<style>
+:root {
+  color-scheme:dark;
+  --ink:#f6eed8; --sea:#75d8ce; --sand:#ffcc76; --muted:#abb9c5;
+  background:#181d26; color:var(--ink);
+  font:clamp(18px,min(2.05vw,3.6vh),40px)/1.45 "Helvetica Neue",Arial,sans-serif;
+}
+* {box-sizing:border-box}
+body {margin:0}
+main,nav {width:min(88vw,154vh);margin:auto}
+section {min-height:89svh;display:flex;flex-direction:column;justify-content:center;padding:2rem 0}
+[hidden] {display:none}
+h1,h2,h3,p,pre,dl {margin:0}
+h1,h2 {letter-spacing:-.045em;line-height:1.08}
+h1 {font-size:4.8rem}
+h2 {font-size:2.15rem;margin-bottom:1.65rem}
+h3,dt,strong {color:var(--sand);font-weight:600}
+p+p,h3+p {margin-top:.65rem}
+p+p {margin-top:1rem}
+code,pre,dt,small,nav,footer {font-family:Menlo,Consolas,monospace}
+code {color:var(--sea);font-size:.88em}
+pre {font-size:.81rem;line-height:1.7;white-space:pre-wrap;overflow-wrap:anywhere}
+b {font-weight:inherit;color:var(--sea)}
+mark {background:var(--sand);color:#181d26}
+.split {display:grid;grid-template-columns:1.08fr 1fr;gap:2rem;align-items:center}
+#cover .split {grid-template-columns:1.45fr 1fr;gap:0}
+img {width:100%}
+small,footer,nav {color:var(--muted);font-size:.65rem}
+small {display:block;margin-bottom:.8rem}
+#cover p {margin-top:.8rem;font-size:1.23rem}
+.grid {font-size:2.85rem;line-height:1.22;color:#8797a7;letter-spacing:.05em;white-space:pre}
+.grid em {color:var(--ink);font-style:normal}
+dl {display:grid;grid-template-columns:30% 1fr;gap:1rem}
+dt {font-size:.86rem;padding-top:.1rem}
+dd {margin:0}
+footer {display:flex;gap:1rem;flex-wrap:wrap;margin-top:2rem}
+a,button {color:inherit;text-underline-offset:.25em}
+a:hover,button:hover {color:var(--sea)}
+nav {display:flex;align-items:center;gap:1rem;min-height:9svh;border-top:1px solid #455263}
+button {background:transparent;border:0;font:inherit;cursor:pointer;padding:.5em .2em}
+button:disabled {opacity:.4;cursor:default}
+#count {margin-left:auto;color:var(--sea)}
+dialog {max-width:min(90vw,29rem);background:#272f3d;color:inherit;border:1px solid var(--sea);padding:1.5rem}
+dialog button {color:var(--sea);margin-top:1rem;font-size:.8rem}
+dialog::backdrop {background:#0009}
+@media screen and (max-aspect-ratio:11/10),screen and (max-width:760px) {
+  .split,#cover .split,dl {grid-template-columns:1fr;gap:.8rem}
+  h1 {font-size:clamp(2.4rem,15vw,4rem)}
+  h2 {font-size:1.7rem;margin-bottom:1rem}
+  .grid {font-size:min(13vw,2.8rem)}
+  img {width:min(65vw,32vh);justify-self:center}
+  nav {position:sticky;bottom:0;background:#181d26;gap:.7rem;font-size:.75rem}
+  #keys {display:none}
+  section {padding:1.3rem 0}
+  footer {overflow-wrap:anywhere}
+}
+@page {size: 13.333in 7.5in;margin:0}
+@media print {
+  :root {font-size:25px;background:white;color:#181d26;--ink:#181d26;--sea:#00635a;--sand:#915000;--muted:#394657}
+  main {width:88%}
+  section,section[hidden] {display:flex;height:7.49in;break-after:page}
+  nav,dialog {display:none}
+}
+</style>
+
+<main>
+<section id="cover">
+  <div class="split">
+    <div>
+      <small>Code walkthrough</small>
+      <h1>Mallorca</h1>
+      <p>How a grid of characters plays a MIDI note</p>
+    </div>
+    <img src="../assets/icon/mallorca.iconset/icon_512x512.png" alt="Mallorca’s island app icon">
+  </div>
+  <aside hidden>Start with a question. If we change one character while the sequencer is running, which part of the program decides when the next note sounds?</aside>
+</section>
+
+<section id="map">
+  <h2>Where the code lives</h2>
+  <dl>
+    <dt><a href="#edit">src/main.odin</a></dt>
+    <dd>The native host owns the karl2d window. It handles edits and decides when the sequencer runs.</dd>
+    <dt><a href="#scan">src/core/</a></dt>
+    <dd>The Orca virtual machine runs the grid one tick at a time. It follows Orca-c’s operator rules.</dd>
+    <dt><a href="#output">src/midi.odin</a></dt>
+    <dd>The host turns note events into CoreMIDI messages. UDP commands go through <code>udp.odin</code>.</dd>
+    <dt><a href="#rooms">src/p2p/</a><br><a href="#rooms">src/net.odin</a></dt>
+    <dd>Native peers share snapshots. Browser players send edits through a Phoenix relay.</dd>
+  </dl>
+  <aside hidden>Use the file names here to jump to a topic. The file links below each example open the local source. The virtual machine can run in tests without a window or MIDI device.</aside>
+</section>
+
+<section id="field">
+  <h2>A program fits in two rows</h2>
+  <div class="split">
+    <div>
+      <small>9 columns × 2 rows</small>
+      <pre class="grid"><em>1</em><b>D</b><em>4</em>......
+..<b>:</b><em>23Dc1</em>.</pre>
+    </div>
+    <div>
+      <p>The top row sets a rhythm. The <code>D</code> operator writes a trigger into the cell below it every four ticks.</p>
+      <p>On the second row, <code>:</code> listens for that trigger. The five characters to its right describe the note.</p>
+      <p>Each dot is an empty cell.</p>
+    </div>
+  </div>
+  <footer><a href="../src/hints_test.odin">src/hints_test.odin</a><a href="../src/core/field.odin">src/core/field.odin</a></footer>
+  <aside hidden>This example adapts test_midi_hint_stays_visible_on_bang. We start before the first trigger and omit the blank third row. Ask which D is an operator and which is data.</aside>
+</section>
+
+<section id="edit">
+  <h2>Click a cell to change the rhythm</h2>
+  <div class="split">
+    <div>
+      <small>Before typing 4</small>
+      <pre class="grid"><em>1</em><b>D</b><mark>2</mark>......
+..<b>:</b><em>23Dc1</em>.</pre>
+    </div>
+    <div>
+      <p><code>handle_input</code> passes the pointer to <code>click_cell</code>. The same calculation that powers hover hints finds column 2, row 0.</p>
+      <p>Typing <code>4</code> calls <code>put_glyph</code>. It saves an undo snapshot, writes the byte and flags the grid for a refresh.</p>
+      <p>The period doubles from two ticks to four.</p>
+    </div>
+  </div>
+  <footer><a href="../src/main.odin">src/main.odin</a><a href="../src/cursor_test.odin">src/cursor_test.odin</a></footer>
+  <aside hidden>Coordinates start at zero. Follow cell_at_pointer through the origin subtraction and division by cell size. A click clears the selection. Only typing creates an undo entry. touch_edit_seq records the edit for a shared canvas.</aside>
+</section>
+
+<section id="memory">
+  <h2>What survives a tick?</h2>
+  <div class="split">
+    <pre>Grid :: struct {
+    cells:  <b>[]u8</b>,
+    width:  int,
+    height: int,
+}
+
+<small>Start of run_tick</small>clear_marks(marks)
+clear(events)</pre>
+    <div>
+      <p><strong>The grid persists.</strong> The VM reads and writes the same byte slice. The cell below <code>D</code> sits at offset <code>1 × 9 + 1 = 10</code>.</p>
+      <p><strong>Marks and events last one tick.</strong> Marks tell the VM which cells to skip and the renderer which ports to highlight. Events describe output for the host.</p>
+    </div>
+  </div>
+  <footer><a href="../src/core/field.odin">field.odin</a><a href="../src/core/marks.odin">marks.odin</a><a href="../src/core/events.odin">events.odin</a><a href="../src/core/sim.odin">sim.odin</a></footer>
+  <aside hidden>parse_field accepts rectangular rows of bytes. The host reads and writes files. In run_tick, look for the assertion that the mark buffer has the same length as the flat grid.</aside>
+</section>
+
+<section id="scan">
+  <h2>Why the note fires on tick zero</h2>
+  <div class="split">
+    <div>
+      <small>After op_delay writes its output</small>
+      <pre class="grid"><em>1</em><b>D</b><em>4</em>......
+.<mark>*</mark><b>:</b><em>23Dc1</em>.</pre>
+    </div>
+    <div>
+      <p><code>run_tick</code> scans each row from left to right, starting at the top. At tick zero, <code>0 % (1 × 4) = 0</code>, so <code>D</code> writes a bang (<code>*</code>).</p>
+      <p>The output port locks that cell. The scan skips the bang, leaving it visible to <code>:</code> immediately to its right.</p>
+      <p><code>op_midi</code> reads the five inputs and appends a note event.</p>
+    </div>
+  </div>
+  <footer><a href="../src/core/sim.odin">src/core/sim.odin</a><a href="../src/core/sim_test.odin">src/core/sim_test.odin</a></footer>
+  <aside hidden>Open op_delay, then port and has_neighboring_bang. A lock suppresses execution but still allows reads. The colon also locks its inputs, so the second D supplies a pitch instead of running another delay.</aside>
+</section>
+
+<section id="clock">
+  <h2>Four ticks per beat</h2>
+  <div class="split">
+    <div>
+      <small>Playback at 120 BPM</small>
+      <pre>Tick    Elapsed    Delay    MIDI
+<b>  0        0 ms      *      on</b>
+  1      125 ms      .      off
+  2      250 ms      .       -
+  3      375 ms      .       -
+<b>  4      500 ms      *      on</b></pre>
+    </div>
+    <div>
+      <p><code>frame_seconds</code> gives each tick <code>60 / 120 / 4</code> seconds. The note lasts one tick, so it ends 125 ms after it starts.</p>
+      <p><code>update_sim</code> accumulates elapsed time. After a stall it runs at most eight ticks per render frame and keeps the fractional remainder.</p>
+    </div>
+  </div>
+  <footer><a href="../src/main.odin">src/main.odin</a></footer>
+  <aside hidden>Measure elapsed time from the first tick. These are ideal deadlines. Ask what happens if we change 4 back to 2. We get another note at tick two without changing the tempo.</aside>
+</section>
+
+<section id="output">
+  <h2>How the host plays the note</h2>
+  <div class="split">
+    <div>
+      <small>Arguments to op_midi</small>
+      <pre><b>2</b>    Channel      2
+<b>3</b>    Octave       3
+<b>D</b>    Pitch        2 semitones above C
+<b>c</b>    Velocity     12 × 8 − 1 = 95
+<b>1</b>    Duration     1 tick</pre>
+    </div>
+    <div>
+      <p>On each tick, <code>step_tick</code> runs the VM. Then <code>advance_notes</code> releases expired notes before <code>dispatch_events</code> starts new ones.</p>
+      <p>For <code>:23Dc1</code>, the host sends MIDI note <strong>38</strong> (<code>3 × 12 + 2</code>) and tracks its remaining duration in <code>app.sus</code>.</p>
+    </div>
+  </div>
+  <footer><a href="../src/core/events.odin">src/core/events.odin</a><a href="../src/main.odin">src/main.odin</a><a href="../src/midi.odin">src/midi.odin</a><a href="../src/udp.odin">src/udp.odin</a></footer>
+  <aside hidden>Velocity uses the base-36 value of c. Follow the switch for other event types. CoreMIDI also handles control changes and pitch bend. The semicolon operator sends UDP to Pilot on localhost port 49161. The OSC case still has no delivery code.</aside>
+</section>
+
+<section id="preview">
+  <h2>Why editing while paused stays silent</h2>
+  <div class="split">
+    <pre>} else if app.dirty {
+    <b>orca.preview_marks</b>(
+        app.grid, app.marks,
+        app.tick, 0,
+    )
+    app.dirty = false
+    <span style="color:var(--muted)">// …</span>
+}</pre>
+    <div>
+      <p>After an edit, <code>preview_marks</code> runs the VM on a copy. The renderer keeps the new highlights. The VM discards the temporary grid and events.</p>
+      <p>The live grid and tick counter stay put. Press <strong>Cmd+F</strong> to run one real tick and hear the result through a connected synth.</p>
+    </div>
+  </div>
+  <footer><a href="../src/main.odin">src/main.odin</a><a href="../src/core/sim.odin">src/core/sim.odin</a><a href="../src/hints.odin">src/hints.odin</a></footer>
+  <aside hidden>Compare preview_marks with step_tick. The manual shortcut flushes previous notes before stepping. Autosave runs independently every five seconds, even while paused. Use a disposable file for the demo.</aside>
+</section>
+
+<section id="rooms">
+  <h2>Who runs a remote player’s grid?</h2>
+  <div class="split">
+    <div>
+      <h3>Native mesh</h3>
+      <p>Each peer runs its own VM. The fofoca worker exchanges snapshots. The receiving app draws remote grids without ticking them.</p>
+      <p>On the shared canvas, <code>jam_pick</code> compares edit sequence numbers for each cell. A clear can win too.</p>
+    </div>
+    <div>
+      <h3>Phoenix relay</h3>
+      <p>Browser players send edits through the Elixir server. The native host keeps a separate VM for each player.</p>
+      <p><code>host_tick</code> runs those grids on the host clock and routes their events through the same output code.</p>
+    </div>
+  </div>
+  <footer><a href="../src/p2p/worker.odin">worker.odin</a><a href="../src/p2p/p2p.odin">p2p.odin</a><a href="../src/net.odin">net.odin</a><a href="../server/lib/mallorca_server/room_server.ex">room_server.ex</a></footer>
+  <aside hidden>Choose one transport at launch. The worker isolates blocking Rust calls from the render thread. In the relay, RoomServer tracks the roster and host_poll applies edits before playback. Compare docs/p2p-protocol.md with docs/m6-network-protocol.md.</aside>
+</section>
+
+<section id="demo">
+  <h2>Try the timing change in Mallorca</h2>
+  <div class="split">
+    <div>
+      <small>From the repository root on macOS</small>
+      <pre>just setup
+just check
+just test
+
+demo=$(mktemp -d)/beat.orca
+printf '1D4......\n..:23Dc1.\n' > "$demo"
+<b>just run "$demo"</b></pre>
+    </div>
+    <div>
+      <p>With playback paused, press <strong>Cmd+F</strong> five times. Watch for a bang on the first and fifth steps.</p>
+      <p>Click the <code>4</code> and type <code>2</code>. Step again. The bang now appears every other tick.</p>
+      <p>Compare the result with <code>test_op_delay</code> in the core tests.</p>
+    </div>
+  </div>
+  <footer><a href="../Justfile">Justfile</a><a href="../src/core/sim_test.odin">src/core/sim_test.odin</a><a href="../README.md">README.md</a></footer>
+  <aside hidden>Run setup before the first build. It checks out pinned karl2d and fofoca revisions. Use the temporary file because autosave writes to the open path. The visible bang makes this exercise work without any MIDI equipment.</aside>
+</section>
+</main>
+
+<nav aria-label="Slide controls">
+  <span id="keys">← → Navigate</span>
+  <button id="notes">Notes</button>
+  <span id="count" aria-live="polite"></span>
+  <button id="prev">Previous</button>
+  <button id="next">Next</button>
+</nav>
+<dialog aria-label="Presenter notes"><p></p><form method="dialog"><button>Close</button></form></dialog>
+<script>
+const slides = [...document.querySelectorAll('section')];
+const dialog = document.querySelector('dialog');
+const prev = document.querySelector('#prev');
+const next = document.querySelector('#next');
+let index;
+function show() {
+  index = Math.max(0, slides.findIndex(slide => slide.id === location.hash.slice(1)));
+  slides.forEach((slide, i) => slide.hidden = i !== index);
+  prev.disabled = index === 0;
+  next.disabled = index === slides.length - 1;
+  document.querySelector('#count').textContent = (index + 1) + ' / ' + slides.length;
+  dialog.querySelector('p').textContent = slides[index].querySelector('aside').textContent;
+  window.scrollTo(0, 0);
+}
+function go(i) {
+  if (slides[i]) location.hash = slides[i].id;
+}
+prev.onclick = () => go(index - 1);
+next.onclick = () => go(index + 1);
+document.querySelector('#notes').onclick = () => dialog.showModal();
+window.addEventListener('hashchange', show);
+window.addEventListener('keydown', event => {
+  if (event.metaKey || event.ctrlKey || event.altKey || dialog.open) return;
+  switch (event.key) {
+    case 'ArrowRight': case 'PageDown': go(index + 1); break;
+    case 'ArrowLeft': case 'PageUp': go(index - 1); break;
+    case 'Home': go(0); break;
+    case 'End': go(slides.length - 1); break;
+    case 'n': dialog.showModal(); break;
+    default: return;
+  }
+  event.preventDefault();
+});
+show();
+</script>
+</html>

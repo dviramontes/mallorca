@@ -16,13 +16,12 @@ build/check/run, or imports fail and the staticlib has no manifest to build
 from:
 
 ```sh
-just setup   # clones both at their pinned commits, applies patches/ to karl2d
+just setup   # clones both at their pinned commits
 ```
 
-The pins are `karl2d_rev` and `fofoca_rev` in the `Justfile`; karl2d also gets
-`patches/karl2d-mac-modifier-keys.patch` on top. Update either deliberately.
-Re-running `setup` is safe: it re-checks-out both and skips the karl2d patch
-when it is already applied.
+The pins are `karl2d_rev` and `fofoca_rev` in the `Justfile`. Update either
+deliberately. Re-running setup is safe. karl2d now handles macOS modifier keys
+upstream, and setup removes the exact legacy patch from existing checkouts.
 
 Both land on a **detached HEAD**, on purpose. The Justfile claims an exact
 commit for each, and a checkout sitting on a branch could be moved by a stray

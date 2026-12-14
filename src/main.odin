@@ -719,6 +719,12 @@ handle_input :: proc(app: ^App) {
 
 	shift := shift_held()
 
+	if k2.mouse_button_went_down(.Left) {
+		hud := status_font(app.grid)
+		layout := compute_layout(app.grid, status_band(app, hud), app.zoom)
+		click_cell(app, layout, k2.get_mouse_position())
+	}
+
 	// Cursor movement (with key repeat). Shift extends the selection;
 	// an unshifted move collapses it.
 	mdx, mdy := 0, 0
@@ -1774,8 +1780,7 @@ draw_operator_overview :: proc(app: ^App, font: k2.Font) {
 
 // Map the mouse pointer to a grid cell (inverse of the cell-rect layout the
 // renderer uses), or (-1, -1) when the pointer is outside the grid.
-hover_cell :: proc(grid: orca.Grid, layout: Layout) -> (cx, cy: int) {
-	m := k2.get_mouse_position()
+cell_at_pointer :: proc(grid: orca.Grid, layout: Layout, m: k2.Vec2) -> (cx, cy: int) {
 	fx := (m.x - layout.origin_x) / layout.cell_w
 	fy := (m.y - layout.origin_y) / layout.cell_h
 	if fx < 0 || fy < 0 {
@@ -1786,6 +1791,16 @@ hover_cell :: proc(grid: orca.Grid, layout: Layout) -> (cx, cy: int) {
 		return -1, -1
 	}
 	return cx, cy
+}
+
+click_cell :: proc(app: ^App, layout: Layout, pointer: k2.Vec2) {
+	x, y := cell_at_pointer(app.grid, layout, pointer)
+	if x < 0 {
+		return
+	}
+	app.cursor_x, app.cursor_y = x, y
+	app.sel_active = false
+	app.blink = 0
 }
 
 // Show the operator or argument beneath the mouse, falling back to the keyboard
@@ -1807,7 +1822,7 @@ draw_hover_readout :: proc(
 	cursor_x, cursor_y: int,
 	cursor_fallback: bool,
 ) {
-	cx, cy := hover_cell(grid, layout)
+	cx, cy := cell_at_pointer(grid, layout, k2.get_mouse_position())
 	name := ""
 	is_argument := false
 	if cx >= 0 {

@@ -8,9 +8,9 @@
 package main
 
 import "core:fmt"
+import CF "core:sys/darwin/CoreFoundation"
 
 foreign import midi "system:CoreMIDI.framework"
-foreign import core_foundation "system:CoreFoundation.framework"
 foreign import system_lib "system:System.framework"
 
 // CoreMIDI object handles are UInt32 tokens, not pointers.
@@ -21,11 +21,6 @@ MIDIEndpointRef :: MIDIObjectRef
 MIDITimeStamp :: u64
 ItemCount :: u64 // CoreMIDI's ItemCount is unsigned long (64-bit on macOS)
 OSStatus :: i32
-
-CFStringRef :: rawptr
-CFAllocatorRef :: rawptr
-CFStringEncoding :: u32
-kCFStringEncodingUTF8 :: CFStringEncoding(0x0800_0100)
 
 MIDINotifyProc :: #type proc "c" (message: rawptr, refCon: rawptr)
 
@@ -47,20 +42,14 @@ MIDIPacketList :: struct #packed {
 
 @(default_calling_convention = "c")
 foreign midi {
-	MIDIClientCreate :: proc(name: CFStringRef, notifyProc: MIDINotifyProc, notifyRefCon: rawptr, outClient: ^MIDIClientRef) -> OSStatus ---
-	MIDISourceCreate :: proc(client: MIDIClientRef, name: CFStringRef, outSrc: ^MIDIEndpointRef) -> OSStatus ---
-	MIDIOutputPortCreate :: proc(client: MIDIClientRef, name: CFStringRef, outPort: ^MIDIPortRef) -> OSStatus ---
+	MIDIClientCreate :: proc(name: CF.StringRef, notifyProc: MIDINotifyProc, notifyRefCon: rawptr, outClient: ^MIDIClientRef) -> OSStatus ---
+	MIDISourceCreate :: proc(client: MIDIClientRef, name: CF.StringRef, outSrc: ^MIDIEndpointRef) -> OSStatus ---
+	MIDIOutputPortCreate :: proc(client: MIDIClientRef, name: CF.StringRef, outPort: ^MIDIPortRef) -> OSStatus ---
 	MIDIGetNumberOfDestinations :: proc() -> ItemCount ---
 	MIDIGetDestination :: proc(index: ItemCount) -> MIDIEndpointRef ---
 	MIDIReceived :: proc(src: MIDIEndpointRef, pktlist: ^MIDIPacketList) -> OSStatus ---
 	MIDISend :: proc(port: MIDIPortRef, dest: MIDIEndpointRef, pktlist: ^MIDIPacketList) -> OSStatus ---
 	MIDIClientDispose :: proc(client: MIDIClientRef) -> OSStatus ---
-}
-
-@(default_calling_convention = "c")
-foreign core_foundation {
-	CFStringCreateWithCString :: proc(alloc: CFAllocatorRef, cStr: cstring, encoding: CFStringEncoding) -> CFStringRef ---
-	CFRelease :: proc(obj: rawptr) ---
 }
 
 // CoreMIDI timestamps are mach host-time ticks. Stamping packets with the
@@ -83,24 +72,24 @@ Midi :: struct {
 }
 
 @(private = "file")
-cfstr :: proc(s: cstring) -> CFStringRef {
-	return CFStringCreateWithCString(nil, s, kCFStringEncodingUTF8)
+cfstr :: proc(s: cstring) -> CF.StringRef {
+	return CF.StringCreateWithCString(nil, s, CF.StringEncoding(CF.StringBuiltInEncodings.UTF8))
 }
 
 midi_init :: proc(debug := false) -> (m: Midi) {
 	m.debug = debug
 	name := cfstr("mallorca")
-	defer CFRelease(name)
+	defer CF.Release(name)
 	if MIDIClientCreate(name, nil, nil, &m.client) != 0 {
 		return // ok stays false; sends become no-ops
 	}
 
 	src_name := cfstr("mallorca out")
-	defer CFRelease(src_name)
+	defer CF.Release(src_name)
 	MIDISourceCreate(m.client, src_name, &m.source)
 
 	port_name := cfstr("mallorca port")
-	defer CFRelease(port_name)
+	defer CF.Release(port_name)
 	MIDIOutputPortCreate(m.client, port_name, &m.port)
 
 	if MIDIGetNumberOfDestinations() > 0 {
