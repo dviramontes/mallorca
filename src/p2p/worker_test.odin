@@ -1,7 +1,5 @@
-// Queue and slot semantics for the mesh worker. These exercise the thread
-// boundary's bookkeeping without a live mesh: every proc under test touches
-// only mutexes and the queues, never `pipe`, so a zero-valued Worker with
-// no thread attached is a legitimate fixture (sync.Mutex zero-inits unlocked).
+// Queue and slot tests use a zero-initialized worker. These operations need
+// only the unlocked mutexes and queues.
 #+build darwin
 package p2p
 
@@ -48,8 +46,7 @@ test_mesh_worker_enqueue_rejects_when_full :: proc(t: ^testing.T) {
 	}
 	testing.expect_value(t, len(w.outbox), OUTBOX_CAP)
 
-	// The overflowing request is destroyed by the enqueue, not leaked and not
-	// appended — otherwise a stalled mesh would grow this queue forever.
+	// The queue must release an overflowing request.
 	testing.expect(t, !worker_enqueue(&w, Merge_Req{json = strings.clone("{}")}))
 	testing.expect_value(t, len(w.outbox), OUTBOX_CAP)
 	testing.expect_value(t, w.out_dropped, u64(1))
@@ -72,8 +69,7 @@ test_mesh_worker_roster_generation_gates_reconcile :: proc(t: ^testing.T) {
 	testing.expect(t, ok)
 	testing.expect_value(t, snap.peer_count, 2)
 	testing.expect_value(t, snap.state_json, `{"bpm":120}`)
-	// Ownership moved out, so a later publish can't free what the render
-	// thread is still reading.
+	// A later publication must leave the previous reader’s strings intact.
 	testing.expect_value(t, w.roster.peers_json, "")
 	testing.expect_value(t, w.roster.state_json, "")
 	delete(snap.peers_json)
@@ -94,7 +90,7 @@ test_mesh_worker_error_slot_transfers_ownership :: proc(t: ^testing.T) {
 	testing.expect_value(t, msg, "event loop stopped")
 	delete(msg)
 
-	// Taken once only — the status line shouldn't repeat a stale error.
+	// Consume each error once.
 	testing.expect_value(t, w.last_err, "")
 	testing.expect_value(t, worker_take_error(&w), "")
 }

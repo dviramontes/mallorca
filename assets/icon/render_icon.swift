@@ -82,18 +82,13 @@ func drawIcon(_ ctx: CGContext, size: Int) {
     }
 }
 
-// Margin between the canvas edge and the icon body, per canvas size, measured
-// off /System/Applications/Utilities/Terminal.app's icns: 824 of 1024, and a
-// pixel or two of slack at the sizes too small to spare one.
+// Terminal's icon body spans 824 of 1024 pixels. Smaller icons use
+// size-specific margins to preserve detail.
 let margins: [Int: CGFloat] = [16: 1, 32: 3, 64: 6, 128: 12, 256: 25, 512: 50, 1024: 100]
 
-// The corner Apple actually draws is not a circular arc: it is a continuous
-// curve that starts bending well before the arc would. Tracing the alpha edge
-// of Terminal's, Notes' and Finder's icns (identical to the pixel, all three)
-// and fitting a superellipse corner |dx/R|^n + |dy/R|^n = 1 lands on R = 0.3013
-// of the body and n = 2.85, within 1.1px rms across the whole edge. A circular
-// radius of 185.4, which is what the grid documents, is 3x worse and reads
-// visibly tighter at the corners.
+// Terminal, Notes and Finder share the same alpha edge. A superellipse with
+// R = 0.3013 of the body and n = 2.85 fits it within 1.1 px RMS. The
+// documented 185.4 px circular radius triples that error.
 let cornerBoxRatio: CGFloat = 0.3013
 let cornerExponent: CGFloat = 2.85
 

@@ -1,11 +1,5 @@
-// Raw C-ABI binding for the fofoca mesh engine — structs mirroring
-// crates/fofoca-ffi/include/fofoca.h exactly, and nothing else. No policy, no
-// state machine: that is `package p2p` one level up.
-//
-// The engine exports `fofoca_open` / `fofoca_recv` / …; each C symbol is
-// pinned per proc with `@(link_name)` so the Odin side reads bare — `open`,
-// `recv`, `send`. The room opener is `start`, not `open`, precisely so these
-// can keep the names the header uses.
+// C bindings for crates/fofoca-ffi/include/fofoca.h. The link_name
+// attributes map Odin names to the exported fofoca_* symbols.
 #+build darwin
 package p2p
 
@@ -47,10 +41,8 @@ foreign fofoca_ffi {
 	name :: proc(h: ^Pipe) -> cstring ---
 	@(link_name = "fofoca_nickname")
 	nickname :: proc(h: ^Pipe) -> cstring ---
-	// recv one frame into buf (cap bytes), waiting up to timeout_ms. Blocks the
-	// calling thread, so only the mesh worker may call it. Returns 1 (frame
-	// ready, frame.len says how many bytes of buf are valid), 0 (nothing
-	// pending), or -1 (error, see last_error).
+	// Block for up to timeout_ms. Return 1 with frame.len valid bytes, 0 on
+	// timeout or -1 on error (see last_error).
 	@(link_name = "fofoca_recv")
 	recv :: proc(h: ^Pipe, buf: [^]u8, cap: c.size_t, timeout_ms: c.int, frame: ^Frame) -> c.long ---
 	// to == nil broadcasts; otherwise a directed send to that nickname.
@@ -83,19 +75,10 @@ foreign fofoca_ffi {
 // when Opts.max_peers == 0.
 DEFAULT_MAX_PEERS :: 64
 
-// Fill `buf` via the needed-length protocol shared by peers_json and
-// state_json: probe for the required size, allocate, fill. Returns "" on
-// error or an empty document.
+// Read a JSON document into `allocator`. Return "" on error or empty input.
 //
-// copy_out NUL-terminates and only writes when `needed < cap`, so the buffer
-// must be larger than the reported length. A document that grows between
-// probe and fill is retried — otherwise we'd return an unwritten (zeroed)
-// buffer, fail JSON parse, and look like an empty roster.
-//
-// `allocator` is deliberately not defaulted: these documents are produced on
-// the mesh worker thread and consumed on the render thread, and Odin's
-// temp_allocator is per-thread — a default would silently hand main a string
-// the worker frees at the end of its next loop iteration.
+// Choose storage that outlives the consumer. A thread-local temporary arena
+// cannot retain a document for another thread.
 @(private = "file")
 sized_json :: proc(
 	h: ^Pipe,
@@ -108,7 +91,8 @@ sized_json :: proc(
 		if needed <= 0 {
 			return ""
 		}
-		// +1 for NUL; +64 slack so a peer joining mid-read still fits.
+		// copy_out requires space for NUL. Allow 64 more bytes for growth between
+		// calls.
 		ncap := max(int(needed) + 1 + 64, cap_hint)
 		buf := make([]u8, ncap, allocator)
 		n := fn(h, raw_data(buf), c.size_t(len(buf)))
@@ -118,7 +102,7 @@ sized_json :: proc(
 		if int(n) < len(buf) {
 			return string(buf[:n])
 		}
-		// Wrote nothing (needed >= cap); retry with the new size.
+		// When needed >= cap, copy_out writes nothing. Retry at the new size.
 		cap_hint = int(n) + 1 + 64
 	}
 	return ""
@@ -142,11 +126,8 @@ clone_cstring :: proc(s: cstring, allocator := context.allocator) -> string {
 	return out
 }
 
-// The engine stores the last error in a `thread_local!` slot (ffi.rs), so this
-// only ever reports errors from calls made on *this* thread. The mesh worker
-// must therefore capture its own failures right where they happen and hand the
-// message to the render thread itself — main calling this after a worker-side
-// error reads its own empty slot.
+// The engine keeps the last error in thread-local storage. Only calls on
+// this thread are visible.
 last_error_string :: proc(allocator := context.temp_allocator) -> string {
 	return clone_cstring(last_error(), allocator)
 }

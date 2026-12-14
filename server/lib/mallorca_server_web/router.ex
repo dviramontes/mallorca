@@ -30,8 +30,7 @@ defmodule MallorcaServerWeb.Router do
   scope "/", MallorcaServerWeb do
     pipe_through :browser
 
-    # Single-room demo: both the landing page and the native client's legacy
-    # room URL open the same fixed room; RoomLive ignores the path code.
+    # Legacy host links include a code that RoomLive ignores.
     live "/", RoomLive
     live "/room/:code", RoomLive
   end
@@ -49,11 +48,7 @@ defmodule MallorcaServerWeb.Router do
 
   # Enable LiveDashboard in development
   if Application.compile_env(:mallorca_server, :dev_routes) do
-    # If you want to use the LiveDashboard in production, you should put
-    # it behind authentication and allow only admins to access it.
-    # If your application does not have an admins-only section yet,
-    # you can use Plug.BasicAuth to set up some basic authentication
-    # as long as you are also using SSL (which you should anyway).
+    # Restrict production access to authenticated admins over TLS.
     import Phoenix.LiveDashboard.Router
 
     scope "/dev" do

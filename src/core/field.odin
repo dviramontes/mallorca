@@ -1,6 +1,4 @@
-// Field: the Orca grid, a flat buffer of glyphs with dimensions.
-// Mirrors orca-c's field.c, but parse/serialize operate on byte slices;
-// the host owns all filesystem access.
+// A rectangular grid of glyphs with a byte-oriented .orca format.
 package core
 
 EMPTY_GLYPH :: u8('.')
@@ -46,9 +44,8 @@ grid_set :: proc(grid: Grid, x, y: int, glyph: u8) {
 	grid.cells[y * grid.width + x] = glyph
 }
 
-// Return a new grid of (width, height), copying the overlapping top-left
-// region of `src`; cells outside that region are EMPTY_GLYPH. Does not
-// free `src` — the caller owns both grids.
+// Preserve the top-left overlap and fill new cells with EMPTY_GLYPH. The
+// caller owns both grids.
 resize_grid :: proc(src: Grid, width, height: int, allocator := context.allocator) -> Grid {
 	dst := make_grid(width, height, allocator = allocator)
 	for y in 0 ..< min(height, src.height) {
@@ -67,9 +64,7 @@ Parse_Error :: enum {
 	Invalid_Char,
 }
 
-// Parse an .orca file: rectangular lines of printable-ASCII glyphs.
-// Dimensions come from the file; non-rectangular input is rejected,
-// same as orca-c's field_load_file.
+// Infer dimensions from printable ASCII rows. Reject unequal row lengths.
 parse_field :: proc(data: []u8, allocator := context.allocator) -> (grid: Grid, err: Parse_Error) {
 	width, height := 0, 0
 	line_start := 0

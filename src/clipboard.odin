@@ -1,7 +1,4 @@
-// macOS system pasteboard access, so copy/paste round-trips through the OS
-// clipboard: a block copied inside mallorca can be pasted elsewhere, and an
-// Orca pattern copied from anywhere (editor, terminal, web) pastes into the
-// grid.
+// UTF-8 access to the macOS general pasteboard.
 #+build darwin
 package main
 
@@ -26,8 +23,7 @@ system_clipboard_read :: proc(allocator := context.allocator) -> (text: string, 
 	return strings.clone(s, allocator), true
 }
 
-// Replace the general pasteboard's contents with `text`. Best-effort: a failed
-// clear/set just leaves the internal clipboard as the source of truth.
+// Best-effort replacement of the pasteboard text.
 system_clipboard_write :: proc(text: string) {
 	pb := NS.Pasteboard.generalPasteboard()
 	if pb == nil {

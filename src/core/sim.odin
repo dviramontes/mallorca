@@ -1,7 +1,5 @@
-// The Orca VM: a faithful port of orca-c's sim.c.
-// One call to run_tick scans the grid top-left to bottom-right, evaluating
-// operators. Uppercase letters run every frame, lowercase on neighboring
-// '*' bang. Marks and events are cleared and rewritten each tick.
+// Orca-c simulation (sim.c). Uppercase operators run every tick. Lowercase
+// operators require a neighboring bang.
 package core
 
 GLYPH_COUNT :: 36
@@ -164,9 +162,8 @@ PARAM :: Mark{.Haste_Input}
 NONLOCKING :: Mark{.Lock}
 PROJECTED :: Mark{.Projected}
 
-// Ports lock their operand cells by default; passing NONLOCKING (the lock
-// flag itself) cancels that via symmetric difference — same trick as
-// orca-c's `(_flags) ^ Mark_flag_lock`.
+// Ports lock operands by default. XOR with NONLOCKING cancels the lock bit,
+// as in sim.c.
 @(private = "file")
 port :: proc(s: ^Sim, y, x, dy, dx: int, flags: Mark) {
 	mark_rel(s, y, x, dy, dx, flags ~ {.Lock})
@@ -799,9 +796,8 @@ op_lerp :: proc(s: ^Sim, y, x: int, ch: u8) {
 // RUN SIMULATION //
 //----------------//
 
-// Advance the simulation one tick. Mutates grid.cells; clears and rewrites
-// marks and events. Equivalent to orca-c's
-// mbuffer_clear + oevent_list_clear + orca_run.
+// Scan in row-major order, mutating grid.cells in place. Replace all marks
+// and events for this tick.
 run_tick :: proc(grid: Grid, marks: []Mark, tick, seed: uint, events: ^[dynamic]Event) {
 	assert(len(marks) == len(grid.cells))
 	clear_marks(marks)
@@ -895,11 +891,10 @@ run_tick :: proc(grid: Grid, marks: []Mark, tick, seed: uint, events: ^[dynamic]
 	}
 }
 
-// Compute fresh marks for display while paused: runs a tick against a
-// scratch copy of the grid, keeps the marks, discards grid changes and
-// events — same trick as orca-c's tui. Scratch storage comes from
-// `allocator`; with the default temp allocator the caller must free it
-// (e.g. per-frame free_all) after use.
+// Compute marks without changing the live grid or emitting events.
+//
+// The caller reclaims scratch storage from `allocator`. With the default
+// temporary allocator, use free_all after the frame.
 preview_marks :: proc(
 	grid: Grid,
 	marks: []Mark,

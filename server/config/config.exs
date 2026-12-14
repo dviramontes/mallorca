@@ -1,18 +1,11 @@
-# This file is responsible for configuring your application
-# and its dependencies with the aid of the Config module.
-#
-# This configuration file is loaded before any dependency and
-# is restricted to this project.
-
-# General application configuration
+# Project defaults load before dependencies.
 import Config
 
 config :mallorca_server,
   ecto_repos: [MallorcaServer.Repo],
   generators: [timestamp_type: :utc_datetime]
 
-# Basic-auth credentials for the /admin dashboard. Override in prod via
-# runtime.exs / environment variables.
+# Override the dashboard credentials in runtime.exs for production.
 config :mallorca_server, :admin_auth, username: "admin", password: "mallorca"
 
 # Configure the endpoint
@@ -61,6 +54,5 @@ config :logger, :default_formatter,
 # Use Jason for JSON parsing in Phoenix
 config :phoenix, :json_library, Jason
 
-# Import environment specific config. This must remain at the bottom
-# of this file so it overrides the configuration defined above.
+# Load environment overrides last.
 import_config "#{config_env()}.exs"

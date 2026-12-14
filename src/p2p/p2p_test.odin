@@ -5,9 +5,7 @@ import orca "../core"
 import "core:strings"
 import "core:testing"
 
-// Tear down a pipe-less State built by hand in a test. Mirrors the sim/key
-// freeing shutdown does (free_sim + the cloned map keys), inlined here because
-// free_sim is file-private to p2p.odin and shutdown needs a live worker/pipe.
+// Release a hand-built fixture. Normal shutdown requires a worker and pipe.
 @(private = "file")
 test_teardown :: proc(st: ^State) {
 	for nick, sim in st.sims {
@@ -37,9 +35,7 @@ test_p2p_feed_reassembles_split_frames :: proc(t: ^testing.T) {
 	st.rx = make(map[string]^[dynamic]u8)
 	defer test_teardown(&st)
 
-	// A snapshot arriving as two frames must not apply until the newline does.
-	// This is the case the worker queue makes more likely, not less: frames are
-	// now delivered in batches rather than drained one at a time.
+	// A partial snapshot waits for its terminating newline.
 	feed(&st, "bob", transmute([]u8)SNAP_LINE[:20])
 	testing.expect_value(t, len(st.sims), 0)
 
@@ -76,8 +72,7 @@ test_p2p_feed_drops_malformed_line_and_recovers :: proc(t: ^testing.T) {
 	st.rx = make(map[string]^[dynamic]u8)
 	defer test_teardown(&st)
 
-	// A dropped frame corrupts the line it was part of. That line must be
-	// discarded without taking the stream down — the next newline resyncs.
+	// A damaged line must leave the next complete snapshot readable.
 	feed(&st, "bob", transmute([]u8)string("{\"t\":\"snap\x00garbage\n"))
 	testing.expect_value(t, len(st.sims), 0)
 
@@ -98,7 +93,7 @@ test_p2p_parse_roster_nicks_agent_gossip_shape :: proc(t: ^testing.T) {
 
 @(test)
 test_p2p_parse_roster_nicks_rejects_bare_array :: proc(t: ^testing.T) {
-	// The old (wrong) expectation — a bare string array must not parse as a roster.
+	// The roster must be an object with a peers field.
 	nicks, ok := parse_roster_nicks(`["bob"]`)
 	testing.expect(t, !ok)
 	testing.expect_value(t, len(nicks), 0)
@@ -164,18 +159,12 @@ test_p2p_ink_from_seqs_sparse :: proc(t: ^testing.T) {
 
 // --- roster_tick harness -------------------------------------------------
 //
-// roster_tick needs a non-nil worker but never touches its pipe: it only reads
-// the published roster and the error slot (both plain fields behind mutexes,
-// which zero-init unlocked), and enqueues backfills onto the outbox. So a
-// hand-built Worker with no thread is a legitimate fixture, same as
-// worker_test.odin. These drive the fix-1 (greet exactly once, whoever created
-// the sim) and fix-2 (a departure frees the sim, both cloned keys, and the rx
-// buffer — no leak) paths, verified under the test runner's memory tracker.
+// Roster reconciliation reads published slots and queues backfills. A
+// zero-initialized worker provides unlocked mutexes without opening a pipe.
 
 @(private = "file")
 publish_roster :: proc(w: ^Worker, gen: u64, peer_count: int, peers_json: string) {
-	// Mirrors what worker_publish_roster does on the worker thread: replace the
-	// slot's owned string, bump the generation so the next take reads as fresh.
+	// Advance the generation to simulate a fresh publication.
 	delete(w.roster.peers_json)
 	w.roster.generation = gen
 	w.roster.peer_count = peer_count
@@ -221,8 +210,7 @@ test_p2p_roster_tick_greets_apply_created_sim_once :: proc(t: ^testing.T) {
 	edit_seqs := make([]u64, 2)
 	defer delete(edit_seqs)
 
-	// A snapshot from "bob" reaches us before the first roster read, so apply()
-	// creates the sim (announced still false). This is the race fix 1 targets.
+	// A snapshot can create a peer before the roster announces it.
 	feed(&st, "bob", transmute([]u8)SNAP_LINE)
 	testing.expect_value(t, len(st.sims), 1)
 	testing.expect(t, !st.sims["bob"].announced)
@@ -263,8 +251,7 @@ test_p2p_roster_tick_departure_frees_sim_and_buffers :: proc(t: ^testing.T) {
 	edit_seqs := make([]u64, 2)
 	defer delete(edit_seqs)
 
-	// bob has a sim and a non-empty rx line-buffer (a partial line still
-	// pending reassembly) — exactly the state a departure must fully reclaim.
+	// Leave a partial line pending when the peer departs.
 	feed(&st, "bob", transmute([]u8)SNAP_LINE)
 	feed(&st, "bob", transmute([]u8)string("partial-no-newline"))
 	testing.expect_value(t, len(st.sims), 1)
@@ -273,9 +260,8 @@ test_p2p_roster_tick_departure_frees_sim_and_buffers :: proc(t: ^testing.T) {
 	publish_roster(&w, 1, 1, `{"peers":[{"nickname":"bob"}]}`)
 	roster_tick(&st, grid, 0, edit_seqs, 120, false, 10, 300)
 
-	// bob drops out of the roster: the sim, both cloned map keys, and the rx
-	// buffer must all be freed. A leak here trips the memory tracker; a
-	// use-after-free on the aliased key would crash the run.
+	// Departure must free the replica, both map keys and the partial line
+	// exactly once.
 	publish_roster(&w, 2, 0, `{"peers":[]}`)
 	res := roster_tick(&st, grid, 0, edit_seqs, 120, false, 10, 300)
 	testing.expect(t, has_status(res.statuses, "bob left"))
@@ -301,9 +287,7 @@ test_p2p_roster_tick_adopts_transport_with_peer :: proc(t: ^testing.T) {
 	edit_seqs := make([]u64, 2)
 	defer delete(edit_seqs)
 
-	// A peer is present AND the shared doc carries transport state — the exact
-	// shape active during a live jam. Exercises the adopt path (status line +
-	// state_json free) under the test memory tracker.
+	// Exercise transport adoption while another peer is present.
 	feed(&st, "bob", transmute([]u8)SNAP_LINE)
 	w.roster.generation = 1
 	w.roster.peer_count = 1
@@ -339,9 +323,8 @@ test_p2p_apply_dim_change_realloc_clean :: proc(t: ^testing.T) {
 	edit_seqs := make([]u64, 6)
 	defer delete(edit_seqs)
 
-	// roster creates bob's sim at OUR dims (3x2); then bob's own snapshot arrives
-	// at a DIFFERENT size (2x1), forcing apply's realloc/free path — grid, marks,
-	// and seqs all reallocated. A double-free there trips the tracker.
+	// The first snapshot shrinks the placeholder grid from 3×2 to 2×1. Marks
+	// and edit sequences must resize with it.
 	publish_roster(&w, 1, 1, `{"peers":[{"nickname":"bob"}]}`)
 	roster_tick(&st, grid, 0, edit_seqs, 120, false, 10, 300)
 	testing.expect_value(t, st.sims["bob"].grid.width, 3)
@@ -351,7 +334,7 @@ test_p2p_apply_dim_change_realloc_clean :: proc(t: ^testing.T) {
 	testing.expect_value(t, st.sims["bob"].grid.height, 1)
 	testing.expect_value(t, string(st.sims["bob"].grid.cells), "ab")
 
-	// and back up a size, exercising the grow direction too.
+	// Exercise growth too.
 	feed(&st, "bob", transmute([]u8)string(`{"t":"snapshot","w":3,"h":2,"grid":"abcdef","tick":5,"ink":[]}`+"\n"))
 	testing.expect_value(t, st.sims["bob"].grid.width, 3)
 	testing.expect_value(t, string(st.sims["bob"].grid.cells), "abcdef")
@@ -362,7 +345,6 @@ test_p2p_tint_from_name_stable_and_in_palette :: proc(t: ^testing.T) {
 	a := tint_from_name("alice")
 	testing.expect_value(t, a, tint_from_name("alice"))
 	testing.expect(t, a >= 0 && a < TINT_COUNT)
-	// Different names should usually differ; not a hard guarantee across the
-	// whole palette, but these two are known to land on different slots.
+	// These names occupy different slots. Other pairs may collide.
 	testing.expect(t, tint_from_name("alice") != tint_from_name("bob"))
 }

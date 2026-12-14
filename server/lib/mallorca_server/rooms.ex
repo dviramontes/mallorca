@@ -1,19 +1,15 @@
 defmodule MallorcaServer.Rooms do
   @moduledoc """
-  Lookup + lifecycle for `RoomServer` processes — one per room code, registered
-  in `MallorcaServer.RoomRegistry` and supervised by
-  `MallorcaServer.RoomSupervisor`. See `docs/m6-network-protocol.md`.
+  Looks up or starts one supervised `RoomServer` per room code.
   """
   alias MallorcaServer.RoomServer
 
   @registry MallorcaServer.RoomRegistry
   @supervisor MallorcaServer.RoomSupervisor
 
-  # The single, fixed demo room. Network mode is a one-room show: the native
-  # host attaches here (no code negotiation) and every browser lands here.
   @demo_code "MYROOM"
 
-  @doc "The fixed demo room code every host and browser shares."
+  @doc "Room used by browsers and hosts that omit the room code."
   def demo_code, do: @demo_code
 
   @doc "Registry `:via` tuple for a room's GenServer."
@@ -34,8 +30,7 @@ defmodule MallorcaServer.Rooms do
   end
 
   @doc """
-  Join `subscriber_pid` (a LiveView) to the room. The server assigns the player
-  an Orca-operator name (no user-chosen names). Returns %{pid: id, name: name}.
+  Register `subscriber_pid` and return the assigned `%{pid: id, name: name}`.
   """
   def join(code, subscriber_pid) do
     ensure(code)
@@ -48,7 +43,7 @@ defmodule MallorcaServer.Rooms do
     RoomServer.attach_host(code, host_pid)
   end
 
-  @doc "Info for every active room (for the admin dashboard)."
+  @doc "Summarize active rooms in room-code order."
   def list_rooms do
     @registry
     |> Registry.select([{{:"$1", :_, :_}, [], [:"$1"]}])

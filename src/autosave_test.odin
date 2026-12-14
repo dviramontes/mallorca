@@ -7,6 +7,24 @@ import "core:testing"
 import orca "core"
 
 @(test)
+test_empty_sketch :: proc(t: ^testing.T) {
+	inputs := []string{"", "\n", "\r\n"}
+	for input in inputs {
+		grid, err := sketch_grid(transmute([]u8)input)
+		defer orca.destroy_grid(&grid)
+		testing.expect_value(t, err, orca.Parse_Error.None)
+		testing.expect_value(t, grid.width, DEFAULT_W)
+		testing.expect_value(t, grid.height, DEFAULT_H)
+		for cell in grid.cells {
+			testing.expect_value(t, cell, orca.EMPTY_GLYPH)
+		}
+	}
+
+	_, err := sketch_grid(transmute([]u8)string("ABC\nDE\n"))
+	testing.expect_value(t, err, orca.Parse_Error.Not_A_Rectangle)
+}
+
+@(test)
 test_autosave_interval_and_playback :: proc(t: ^testing.T) {
 	dir, err := os.make_directory_temp("", "mallorca-autosave-", context.temp_allocator)
 	if err != nil {

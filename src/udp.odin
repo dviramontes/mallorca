@@ -1,5 +1,4 @@
-// UDP output for Orca's ';' operator. Pilot listens for command datagrams on
-// localhost:49161, the port used by the original Orca/Pilot pairing.
+// Send Orca ';' commands to Pilot over loopback UDP.
 package main
 
 import "core:fmt"

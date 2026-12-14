@@ -1,7 +1,7 @@
 defmodule MallorcaServerWeb.AdminLive do
   @moduledoc """
-  Admin dashboard: every active room, its players, host online/offline, and a
-  read-only view of each player's latest evaluated grid. Auto-refreshes.
+  Shows host availability, players and the latest grids for each active room.
+  The dashboard refreshes automatically and is read-only.
   """
   use MallorcaServerWeb, :live_view
 

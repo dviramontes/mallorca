@@ -129,7 +129,7 @@ dialog::backdrop {background:#0009}
     </div>
   </div>
   <footer><a href="../src/main.odin">src/main.odin</a><a href="../src/cursor_test.odin">src/cursor_test.odin</a></footer>
-  <aside hidden>Coordinates start at zero. Follow cell_at_pointer through the origin subtraction and division by cell size. A click clears the selection. Only typing creates an undo entry. touch_edit_seq records the edit for a shared canvas.</aside>
+  <aside hidden>Trace the click through cell_at_pointer. Subtract the grid origin, then divide by cell size. Ask which action creates an undo entry. A click clears the selection. Typing records the edit.</aside>
 </section>
 
 <section id="memory">
@@ -145,7 +145,7 @@ dialog::backdrop {background:#0009}
 clear(events)</pre>
     <div>
       <p><strong>The grid persists.</strong> The VM reads and writes the same byte slice. The cell below <code>D</code> sits at offset <code>1 × 9 + 1 = 10</code>.</p>
-      <p><strong>Marks and events last one tick.</strong> Marks tell the VM which cells to skip and the renderer which ports to highlight. Events describe output for the host.</p>
+      <p><strong>Marks</strong> guide the scan and highlight ports. <strong>Events</strong> describe output for the host. Both last one tick.</p>
     </div>
   </div>
   <footer><a href="../src/core/field.odin">field.odin</a><a href="../src/core/marks.odin">marks.odin</a><a href="../src/core/events.odin">events.odin</a><a href="../src/core/sim.odin">sim.odin</a></footer>
@@ -208,7 +208,7 @@ clear(events)</pre>
     </div>
   </div>
   <footer><a href="../src/core/events.odin">src/core/events.odin</a><a href="../src/main.odin">src/main.odin</a><a href="../src/midi.odin">src/midi.odin</a><a href="../src/udp.odin">src/udp.odin</a></footer>
-  <aside hidden>Velocity uses the base-36 value of c. Follow the switch for other event types. CoreMIDI also handles control changes and pitch bend. The semicolon operator sends UDP to Pilot on localhost port 49161. The OSC case still has no delivery code.</aside>
+  <aside hidden>Trace the base-36 velocity c through the MIDI case. Then compare the other outputs. CoreMIDI carries control changes and pitch bend. UDP goes to Pilot. OSC events stop at the host.</aside>
 </section>
 
 <section id="preview">
@@ -228,7 +228,7 @@ clear(events)</pre>
     </div>
   </div>
   <footer><a href="../src/main.odin">src/main.odin</a><a href="../src/core/sim.odin">src/core/sim.odin</a><a href="../src/hints.odin">src/hints.odin</a></footer>
-  <aside hidden>Compare preview_marks with step_tick. The manual shortcut flushes previous notes before stepping. Autosave runs independently every five seconds, even while paused. Use a disposable file for the demo.</aside>
+  <aside hidden>Compare preview_marks with step_tick. A manual step releases the previous notes before advancing the VM.</aside>
 </section>
 
 <section id="rooms">
@@ -246,7 +246,7 @@ clear(events)</pre>
     </div>
   </div>
   <footer><a href="../src/p2p/worker.odin">worker.odin</a><a href="../src/p2p/p2p.odin">p2p.odin</a><a href="../src/net.odin">net.odin</a><a href="../server/lib/mallorca_server/room_server.ex">room_server.ex</a></footer>
-  <aside hidden>Choose one transport at launch. The worker isolates blocking Rust calls from the render thread. In the relay, RoomServer tracks the roster and host_poll applies edits before playback. Compare docs/p2p-protocol.md with docs/m6-network-protocol.md.</aside>
+  <aside hidden>Ask what crosses the network. Mesh peers exchange evaluated grids. In the relay, host_poll receives browser edits and the host returns snapshots. See docs/p2p-protocol.md and docs/m6-network-protocol.md.</aside>
 </section>
 
 <section id="demo">
@@ -269,7 +269,7 @@ printf '1D4......\n..:23Dc1.\n' > "$demo"
     </div>
   </div>
   <footer><a href="../Justfile">Justfile</a><a href="../src/core/sim_test.odin">src/core/sim_test.odin</a><a href="../README.md">README.md</a></footer>
-  <aside hidden>Run setup before the first build. It checks out pinned karl2d and fofoca revisions. Use the temporary file because autosave writes to the open path. The visible bang makes this exercise work without any MIDI equipment.</aside>
+  <aside hidden>Use a temporary file because autosave writes to the open path every five seconds, even while paused. Without a synth, follow the visible bang.</aside>
 </section>
 </main>
 

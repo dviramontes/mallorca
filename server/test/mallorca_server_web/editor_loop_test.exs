@@ -1,5 +1,5 @@
 defmodule MallorcaServerWeb.EditorLoopTest do
-  @moduledoc "Full round trip: LiveView edit -> host (TCP) -> snapshot -> LiveView render."
+  @moduledoc "Follows one browser edit through a TCP host and back to the LiveView."
   use MallorcaServerWeb.ConnCase, async: false
 
   import Phoenix.LiveViewTest
@@ -7,28 +7,27 @@ defmodule MallorcaServerWeb.EditorLoopTest do
   @port Application.compile_env(:mallorca_server, :host_port, 4001)
 
   test "an edit reaches the host and its snapshot renders back", %{conn: conn} do
-    # A fake host attaches to the room first.
     {:ok, host} =
       :gen_tcp.connect(~c"127.0.0.1", @port, [:binary, packet: :line, active: false], 1000)
 
     send_line(host, %{t: "hello"})
     assert %{"t" => "welcome"} = recv_msg(host)
 
-    # A browser joins and opens the editor; the host is told about the player.
+    # Wait for the host to learn the assigned player ID.
     {:ok, lv, _html} = live(conn, ~p"/")
     assert %{"t" => "player_join", "pid" => pid} = recv_msg(host)
 
-    # Host streams an initial (blank) grid; the LiveView renders it.
+    # The editor needs an initial grid before it accepts input.
     send_line(host, %{t: "snapshot", pid: pid, w: 3, h: 1, grid: "...", tick: 0})
     assert eventually(fn -> has_element?(lv, "#session-#{pid}") end)
     lv |> element("#session-#{pid}") |> render_click()
     assert eventually(fn -> has_element?(lv, "#grid") end)
 
-    # Typing a glyph sends an edit at the cursor (0,0) to the host...
+    # The initial cursor position is (0, 0).
     render_hook(lv, "key", %{"key" => "D"})
     assert %{"t" => "edit", "pid" => ^pid, "x" => 0, "y" => 0, "g" => "D"} = recv_msg(host)
 
-    # ...and the host's evaluated snapshot shows up in the editor.
+    # A host snapshot replaces the local echo.
     send_line(host, %{t: "snapshot", pid: pid, w: 3, h: 1, grid: "D..", tick: 1})
     assert eventually(fn -> render(lv) =~ "D" end)
 

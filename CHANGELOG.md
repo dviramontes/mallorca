@@ -11,15 +11,22 @@ All notable changes to Mallorca are documented in this file.
 - The app icon and README now feature an ASCII island drawn with JetBrains Mono.
 - Added a [code walkthrough](docs/walkthrough.html) with presenter notes and
   a demo that follows a grid edit through the VM to MIDI output.
-- Updated karl2d to `beta-2026-12` and pinned Odin to `dev-2026-12` for local
-  builds and CI. Run `mise install odin` and `just setup` to update an existing
-  checkout. karl2d now handles macOS modifier keys directly.
+- Pinned Odin to `dev-2026-12` for local builds and CI.
+- Updated karl2d to `beta-2026-12`, which handles macOS modifier keys.
 
-### Earlier changes
+To update an existing checkout, run `mise install odin` and `just setup`.
 
-[2026.08.02] feat: adds serverless p2p rooms: two Mallorca instances discover and jam without a central server. The mesh runs off the render thread and stays idle until a room is opened. Alongside that are macOS polish fixes (Dock icon, menus, HUD layout) and stable per-peer colors on the jam canvas.
+### 2026-08-02
 
-[2026.08.01] update: keyboard zoom for the grid display — `Cmd/Ctrl` + `+` / `-` scales cells and font between 50% and 300% withou changing the simulation grid
+- Added serverless rooms for native players. The mesh worker starts when a
+  room opens and runs separately from the render thread.
+- Assigned stable peer colors on the jam canvas.
+- Updated the macOS Dock icon, menus and HUD layout.
+
+### 2026-08-01
+
+- Use `Cmd/Ctrl` + `+` / `-` to zoom from 50% to 300%. The simulation
+  grid keeps its dimensions.
 
 ### Changed
 
@@ -27,5 +34,3 @@ All notable changes to Mallorca are documented in this file.
   - Channel `0` broadcasts each outgoing MIDI message to all 16 MIDI channels.
   - Channels `1` through `15` send only to the matching user-facing MIDI
     channel.
-
-  This is an intentional departure from Orca compatibility.

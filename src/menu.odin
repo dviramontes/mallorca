@@ -3,11 +3,10 @@ package main
 import ObjC "core:sys/darwin/ObjectiveC"
 import NS "vendor:darwin/AppKit"
 
-// karl2d's mac_init (platform_mac.odin) sets a main menu with only the app
-// menu's Quit item — enough to quit, but macOS window shortcuts (Cmd+M,
-// Cmd+W, the Window menu's tiling/resize items) are wired through menu key
-// equivalents that don't exist without a File and Window menu. This adds
-// them. Must run after karl2d has created the NSApplication and its menu bar.
+// Install after karl2d creates the application menu.
+//
+// macOS routes close, minimize and window tiling through menu items. The
+// default menu supplies only Quit.
 setup_menu_bar :: proc() {
 	app := NS.Application.sharedApplication()
 	menu_bar := app->mainMenu()

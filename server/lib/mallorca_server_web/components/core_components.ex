@@ -1,30 +1,12 @@
 defmodule MallorcaServerWeb.CoreComponents do
   @moduledoc """
-  Provides core UI components.
+  Shared form, table and notification components.
 
-  At first glance, this module may seem daunting, but its goal is to provide
-  core building blocks for your application, such as tables, forms, and
-  inputs. The components consist mostly of markup and are well-documented
-  with doc strings and declarative assigns. You may customize and style
-  them in any way you want, based on your application growth and needs.
+  [Phoenix.Component](https://phoenix-live-view.hexdocs.pm/Phoenix.Component.html)
+  supplies `<.form>` and `<.link>`. See `icon/1` for [Heroicons](https://heroicons.com).
 
-  The foundation for styling is Tailwind CSS, a utility-first CSS framework,
-  augmented with daisyUI, a Tailwind CSS plugin that provides UI components
-  and themes. Here are useful references:
-
-    * [daisyUI](https://daisyui.com/docs/intro/) - a good place to get
-      started and see the available components.
-
-    * [Tailwind CSS](https://tailwindcss.com) - the foundational framework
-      we build on. You will use it for layout, sizing, flexbox, grid, and
-      spacing.
-
-    * [Heroicons](https://heroicons.com) - see `icon/1` for usage.
-
-    * [Phoenix.Component](https://phoenix-live-view.hexdocs.pm/Phoenix.Component.html) -
-      the component system used by Phoenix. Some components, such as `<.link>`
-      and `<.form>`, are defined there.
-
+  The components use [Tailwind CSS](https://tailwindcss.com) utilities
+  and [daisyUI](https://daisyui.com/docs/intro/) themes.
   """
   use Phoenix.Component
   use Gettext, backend: MallorcaServerWeb.Gettext
@@ -126,13 +108,12 @@ defmodule MallorcaServerWeb.CoreComponents do
   @doc """
   Renders an input with label and error messages.
 
-  A `Phoenix.HTML.FormField` may be passed as argument,
-  which is used to retrieve the input name, id, and values.
-  Otherwise all attributes may be passed explicitly.
+  Pass a `Phoenix.HTML.FormField` to derive the name, ID and value,
+  or supply those attributes directly.
 
   ## Types
 
-  This function accepts all HTML input types, considering that:
+  Choose the input type for the field.
 
     * You may also set `type="select"` to render a `<select>` tag
 
@@ -140,9 +121,8 @@ defmodule MallorcaServerWeb.CoreComponents do
 
     * For live file uploads, see `Phoenix.Component.live_file_input/1`
 
-  See https://developer.mozilla.org/en-US/docs/Web/HTML/Element/input
-  for more information. Unsupported types, such as radio, are best
-  written directly in your templates.
+  Write unsupported controls such as radio buttons directly in the template.
+  See the [HTML input reference](https://developer.mozilla.org/en-US/docs/Web/HTML/Element/input).
 
   ## Examples
 
@@ -153,8 +133,7 @@ defmodule MallorcaServerWeb.CoreComponents do
 
   ## Select type
 
-  When using `type="select"`, you must pass the `options` and optionally
-  a `value` to mark which option should be preselected.
+  Supply `options` for a select. Set `value` to preselect an option.
 
   ```heex
   <.input field={@form[:user_type]} type="select" options={["Admin": "admin", "User": "user"]} />

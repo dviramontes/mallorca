@@ -9,8 +9,7 @@
 /* Required for Tailwind to automatically pick up changes in colocated CSS files in dev */
 @source "../../_build/dev/phoenix-colocated/mallorca_server/*/";
 
-/* A Tailwind plugin that makes "hero-#{ICON}" classes available.
-   The heroicons installation itself is managed by your mix.exs */
+/* Mix installs the icons used by hero-* classes. */
 @plugin "../vendor/heroicons";
 
 /* daisyUI Tailwind Plugin. */
@@ -18,10 +17,7 @@
   themes: false;
 }
 
-/* daisyUI theme plugin.
-  A single committed theme matching the Orca learn-orca aesthetic:
-  pure-black background, "orca mint" text, pink headings, blue links.
-  Palette lifted from https://metasyn.srht.site/learn-orca/styles/shared.css */
+/* Orca palette from https://metasyn.srht.site/learn-orca/styles/shared.css */
 @plugin "daisyui/packages/bundle/daisyui-theme" {
   name: "orca";
   default: true;

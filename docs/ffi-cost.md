@@ -1,28 +1,25 @@
 # What the fofoca FFI costs
 
-Mallorca links `fofoca` unconditionally — every `just check/build/release/bundle/test`
-depends on the `fofoca` recipe, and `src/fofoca.odin` `foreign import`s a 221 MB static archive. Nothing
-measured what that cost until now. This is that measurement.
+These measurements cover the build at `fa15f0b`. At that revision, the
+render thread called the mesh directly. The [worker](../src/p2p/worker.odin)
+now handles blocking calls after startup.
 
-Regenerate everything here with `just measure` (see [Method](#method)). Raw samples land in
-`bin/measure/`.
+See [Method](#method) for the test matrix and the limitation of the current baseline.
 
 Measured 2026-07-31 on a Mac17,2 (10 cores, 24 GB, macOS 27.0), Odin `dev-2026-07:819fdc7a8`,
-rustc 1.95.0, at `fa15f0b`.
+rustc 1.95.0.
 
 ## Summary
 
-The cost splits in two, and the split matters more than either number:
-
-- **Everyone pays the size.** The mesh is linked into every build, so a user who never opens a room
-  still ships **39.4 MiB** of iroh, tokio, automerge and rustls. That is **96.7%** of the binary.
-- **Only jammers pay the runtime.** Linking the archive costs nothing measurable while
-  `app.p2p_active` is false. Opening a room costs ~23 MB of RSS, 10 extra threads, and ~1.2 pp of CPU.
-
-The runtime finding worth acting on is neither CPU nor RAM: **a joining peer's render thread blocks
-for ~5 seconds**, once, on the first mesh call after the connection comes up. Because
-`src/midi.odin` stamps CoreMIDI packets with "now" rather than scheduling ahead, that is a five-second
-freeze of both the UI and the MIDI clock. It reproduced in 13 of 13 joining runs.
+- **Binary size.** The linked mesh occupied 39.4 MiB (96.7% of the binary)
+  even for users who never opened a room.
+- **Idle cost.** With `app.p2p_active` false, the linked archive had no
+  measurable runtime cost.
+- **Open room.** Resident memory rose by about 23 MB, thread count by ten
+  and CPU usage by 1.2 percentage points.
+- **Joining.** All 13 joining runs stalled the render thread for about
+  five seconds. The [join measurements](#the-join-stall) show the effect
+  on playback.
 
 ## Size
 
@@ -91,7 +88,7 @@ either unused or used only on paths mallorca can disable at runtime today (`--no
 
 ### Reduction levers
 
-Measured, not applied.
+These options were evaluated separately from the baseline build.
 
 | lever                               |            saving | cost                                                                                                                                            |
 | ----------------------------------- | ----------------: | ----------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -102,12 +99,10 @@ Measured, not applied.
 | drop tracing-subscriber's EnvFilter | ~0.7 MiB `__text` | lose `RUST_LOG` filtering in the vendored engine                                                                                                |
 | fat LTO + `codegen-units=1`         |      not measured | fofoca's `FORKED.md` records thin/16 as a deliberate dev-loop tradeoff; worth a one-off measurement before a release                |
 
-`strip` is the only free one, and it is the largest. Everything else is a design decision.
-
-The deeper answer is structural: the mesh engine's own code is 0.75 MiB of `__text` and the other
-~18 MiB is its dependency closure, which no build flag can reach.
-[mesh-slimming.md](https://github.com/fofoca-network/fofoca/blob/main/docs/mesh-slimming.md) root-causes each of the runtime numbers below and proposes a
-crate split — modelled on p2panda — that would make the closure opt-in.
+Stripping local symbols yielded the largest measured saving. Reducing
+linked dependencies requires changes to the engine. The
+[mesh analysis](https://github.com/fofoca-network/fofoca/blob/main/docs/mesh-slimming.md)
+describes the proposed crate split.
 
 ## CPU and RAM
 
@@ -139,23 +134,20 @@ are not where the CPU goes.
 
 ### The per-frame tax
 
-`p2p_poll` costs **~1.15 ms on every single frame** (mean 1146–1186 µs, p50 in the 1279 µs bucket,
-p99 ~2 ms), _whether or not any peer is connected and whether or not there is anything to read_.
-At the ~100 fps this machine runs, that is **~11% of wall clock spent asking a `mesh_recv` with
-`timeout_ms = 0` whether anything is pending**.
+`p2p_poll` averaged 1146–1186 µs per frame (median bucket 1279 µs,
+p99 about 2 ms). At 100 fps, polling with `timeout_ms = 0` used about
+11% of wall time.
 
-It is not the data path — scenario C has no peers and pays it in full. It is the fixed cost of
-`runtime.block_on` round-tripping from the render thread into the tokio runtime and back, once per
-frame. `p2p_roster_tick` by contrast is genuinely cheap (p99 ≈ 1 µs, since 99 of 100 calls take the
-1 Hz early return) and `p2p_send_own` is ~191 µs at p99.
+Scenario C paid the same cost with no peers. Each poll crossed into the
+Tokio runtime through `runtime.block_on`. The roster check usually returned
+early (p99 ≈ 1 µs). Sending cost about 191 µs at p99.
 
-Frame time itself (p50 10.2 ms with mesh, 12.3 ms without) is vsync-bound in every scenario and
-should not be read as a work measurement; the difference is the display settling at a different
-refresh, not the mesh making rendering faster.
+Vsync limits frame rate. Median frame times of 10.2 ms with the mesh and
+12.3 ms without reflect different display refresh rates.
 
 ### The join stall
 
-**Every joining peer blocks its render thread for ~5 seconds, exactly once.** 13 of 13 runs:
+The render thread stalled once in each of the 13 joining runs.
 
 | runs | scenario                                        | attributed to                         | measured                       |
 | ---- | ----------------------------------------------- | ------------------------------------- | ------------------------------ |
@@ -163,17 +155,17 @@ refresh, not the mesh making rendering faster.
 | 5    | E-join (playing)                                | frame body; site not yet instrumented | 4.98, 5.05, 5.07, 5.31, 5.38 s |
 | 3    | E-join, re-run with `p2p_send_own` instrumented | `p2p_send_own` → `mesh_send`          | 4.96, 4.99, 5.04 s             |
 
-The third row is why the second exists: the first pass showed the stall in `frame` but not in
-`p2p_poll` or `p2p_roster_tick`, so a span was added around `p2p_send_own` and scenario E re-run.
+The first playing runs showed a stall outside the poll and roster spans.
+Instrumenting `p2p_send_own` for three more runs located it in `mesh_send`.
 
-It is not specific to either call. Whichever mesh call the joining peer makes first after the
-connection is established absorbs the block — `mesh_send` when the clock is running (a tick fires
-first), the roster's `mesh_peers_json`/`mesh_state_json` when paused. The host never sees it: its
-worst `p2p_roster_tick` is 3.4 ms and its worst `mesh_send` 650 µs. The consistency of the figure
-(4.80–5.38 s across all 13 runs and both call sites) points at a 5-second timeout somewhere in the
-mesh/iroh join path rather than at variable work.
+The first mesh call after connecting blocked the joining peer. During
+playback that was a send. While paused it was a roster or state read.
+The host's longest roster check took 3.4 ms and its longest send took 650 µs.
 
-Consequences, given the architecture:
+The narrow range of delays suggests a five-second timeout in the join path.
+These measurements do not identify its source.
+
+**Playback impact at the measured revision**
 
 - The window is frozen — `k2.present()` is not reached for 5 s.
 - `update_sim` drops every tick that falls in the gap. At 120 BPM that is ~40 ticks; `src/main.odin`
@@ -181,43 +173,43 @@ Consequences, given the architecture:
   are lost rather than bunched.
 - Any note sustained at that moment stays on for 5 s, since `advance_notes` never runs.
 
-This is the one measurement here that argues for a code change rather than a note in a doc.
 
 ## Method
 
-`scripts/measure-ffi-cost.sh` (`just measure [size|runtime|all]`). It never modifies the repo.
+The measurement script (`just measure [size|runtime|all]`) builds a
+scratch copy under `bin/measure/work/`.
 
-**Size baseline.** `src/` is copied to `bin/measure/work/src-nomesh/` and `mesh.odin` is replaced by
-a generated stub with the identical surface — same types, same proc names, same signatures, same
-helpers — implemented in plain Odin with no `foreign import`. `p2p.odin` and `main.odin` are copied
-verbatim and compile unchanged, so the only difference between the two binaries is the Rust archive
-and what the linker pulls from it. If `mesh.odin` gains or changes a symbol, the baseline fails to
-compile rather than silently measuring the wrong thing.
+**Size baseline.** The original comparison substituted Odin stubs for the
+mesh bindings and omitted the Rust archive. The script still writes a
+`package main` stub at `src-nomesh/fofoca.odin`. The bindings now live in
+`src/p2p/fofoca_ffi.odin`. Update the stub and its destination before
+using the baseline to attribute size or runtime differences.
 
-**Attribution.** `bloaty` if installed, otherwise `nm -n` address deltas: a symbol's size is the gap
-to the next one, names are demangled with `c++filt`, and the bucket is the first non-`core`/`alloc`/
-`std` crate in the demangled path — so `core::ptr::drop_in_place<rustls::…>` is charged to rustls,
-not to core. Odin symbols are separated by mangling shape. Unattributed residue is 3.0%.
+**Attribution.** Use `bloaty` when available. Otherwise estimate symbol
+sizes from adjacent addresses in `nm -n` and demangle names with `c++filt`.
+Assign each symbol to the first crate outside `core`, `alloc` and `std`.
+Identify Odin symbols by their mangling. The unattributed share was 3.0%.
 
-**Instrumentation.** `-define:MALLORCA_PROFILE=true` (`just profile`) compiles in `src/profile.odin`:
-log-scale histograms with 4 sub-buckets per octave (~19% worst-case percentile error) around the
-frame loop, `p2p_poll`, `p2p_roster_tick`, `p2p_send_own`, `p2p_open`, and exec→window. Reported
-percentiles are bucket _upper_ bounds. The first 2 s after the window appears are skipped: font
-baking and window-server settling produce ~500 ms outliers that appear identically in the no-mesh
-build. `--profile-run=<seconds>` plays from the first frame, runs for a fixed wall-clock window,
-dumps TSV, and exits through the normal defer chain; `--profile-no-play` leaves the clock stopped.
+**Instrumentation.** `just profile` enables log-scale histograms for the
+frame loop, mesh operations and startup. Percentiles use bucket upper
+bounds, with about 19% worst-case error. Exclude the first two seconds
+of frames to avoid font baking and window startup outliers.
 
-The shipping build is unaffected: every declaration and call site sits inside `when
-MALLORCA_PROFILE`, and a `-o:speed` build before and after the change has **byte-identical `size -m`
-sections, an identical symbol set, and zero `prof` symbols**. Note that byte-identity of the _file_
-is not achievable and was not the check — two builds of unmodified source already differ in 27,315
-bytes, because Odin emits a per-build counter suffix on anonymous statics.
+`--profile-run=<seconds>` starts playback, samples for a fixed interval
+and writes TSV on exit. Add `--profile-no-play` for paused runs.
 
-**Sampling.** `ps` at 1 Hz for RSS/VSZ/threads; CPU% is derived from the cumulative `ps time` delta
-rather than the `%cpu` column, which on a vsync-locked loop mostly reports the display refresh rate.
-`footprint` and `vmmap -summary` are captured once at 80% through each run. Paired scenarios launch
-the host, parse its bare room hash from stdout, launch the joiner, and sample both; the host outlives
-the joiner so it exits on its own deadline and gets to dump its histograms.
+**Release build.** With profiling disabled, section sizes and symbol sets
+matched the uninstrumented build. Neither contained `prof` symbols.
+Odin's counter suffixes on anonymous statics made even two unchanged
+builds differ by 27,315 bytes.
+
+**Sampling.** Capture RSS, VSZ and thread count once per second with `ps`.
+Compute CPU usage from cumulative CPU time. Capture `footprint` and
+`vmmap -summary` at 80% of each run.
+
+For paired runs, read the creator's room hash from stdout and launch a
+second peer with it. Sample both processes. Keep the creator alive until
+it writes its histograms.
 
 ### Caveats
 

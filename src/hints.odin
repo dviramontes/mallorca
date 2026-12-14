@@ -3,8 +3,8 @@ package main
 import orca "core"
 import "core:fmt"
 
-// Describe input geometry, including empty inputs and untriggered lowercase
-// operators. Keep offsets in sync with core/sim.odin; this never ticks the VM.
+// Match input offsets in core/sim.odin even for empty cells and inactive
+// operators.
 argument_description :: proc(grid: orca.Grid, ox, oy, cx, cy: int) -> string {
 	g := orca.grid_get(grid, ox, oy)
 	dx, dy := cx - ox, cy - oy
@@ -121,9 +121,11 @@ argument_description :: proc(grid: orca.Grid, ox, oy, cx, cy: int) -> string {
 	return ""
 }
 
-// Argument ownership takes priority over the glyph's operator name. In
-// particular, a G source containing C is data, not a clock. Marks exclude
-// locked data/comment cells as candidate owners. Scan order breaks ties.
+// An argument takes priority over the glyph name. For example, C in a
+// generator source is data.
+//
+// Exclude locked data and comments from candidate owners. Scan order breaks
+// ties.
 hint_owner_hidden :: proc(glyph: u8, mark: orca.Mark) -> bool {
 	if mark & {.Lock, .Sleep} == {} {return false}
 	// Event operators mark themselves Output+Lock only when they fire. They

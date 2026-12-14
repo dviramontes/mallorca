@@ -1,6 +1,4 @@
-// mallorca — native Odin port of Orca.
-// Grid display + editing + running simulation, with the VM's MIDI events
-// delivered via CoreMIDI (see midi.odin), and UDP events sent to Pilot.
+// Native editor and simulation host.
 package main
 
 
@@ -17,21 +15,18 @@ import NS "core:sys/darwin/Foundation"
 import "p2p"
 
 FONT_DATA :: #load("../assets/JetBrainsMono-Regular.ttf")
-// Italic face, used only for the M10 hover readout (see draw_hover_readout).
+// Italic face for the hover readout.
 FONT_ITALIC_DATA :: #load("../assets/JetBrainsMono-Italic.ttf")
 
-// Font size used only to compute the initial window dimensions; after
-// that, the grid scales to fill the window width.
+// Initial window size only. Layout determines subsequent glyph sizes.
 INITIAL_FONT_SIZE :: 32
 
-// Keyboard zoom scales the window-derived grid size. Keep the range bounded so
-// zooming out never makes the field illegible and zooming in stays manageable.
+// Zoom multiplies the fitted cell size.
 ZOOM_STEP :: f32(0.1)
 ZOOM_MIN :: f32(0.5)
 ZOOM_MAX :: f32(3.0)
 
-// Play-state border: a solid frame inset from the window edges; green
-// while playing, absent while paused.
+// Play and audition border.
 BORDER_INSET :: 10
 BORDER_THICKNESS :: 3
 
@@ -45,32 +40,24 @@ LINE_EM :: 1.15
 
 RULER_SPACING :: 8
 
-// Cursor blink: shown for this many seconds, then hidden for the same, so a
-// full cycle is 2×. ~0.53s matches the common editor blink rate.
+// Duration of each half of the cursor blink cycle.
 BLINK_INTERVAL :: 0.53
 
-// The status line renders at this fraction of the grid glyph size — it's
-// heads-up/debug text, secondary to the grid.
+// Status text size relative to the grid font.
 STATUS_SCALE :: 0.6
 
-// The HUD glyph size, derived from the *width* fit alone.
-//
-// It deliberately does not read the final `Layout.font_size`: the band's height
-// feeds `compute_layout`'s height fit, so a HUD size taken from the finished
-// layout would be circular. The width fit is what the HUD used before the band
-// existed, so this keeps its old size while letting the grid shrink under it
-// when height-constrained.
+// Use the width fit for HUD text. The final grid size depends on the height
+// left after reserving the HUD.
 status_font :: proc(grid: orca.Grid) -> f32 {
 	width_fit := (f32(k2.get_screen_width()) - MARGIN * 2) / f32(grid.width) / ADVANCE_EM
 	return width_fit * STATUS_SCALE
 }
 
-// HUD rows, counting 1 from the bottom: 1 is the status line (always present),
-// 2 is the peer legend (left) and hover readout (right), 3 is the room line.
+// Rows count up from the bottom. Row 1 holds status, row 2 shares the
+// legend and hints, and row 3 holds room details.
 //
-// Row 2 stays reserved even when empty. The hover readout comes and goes with
-// the pointer, so a band that tracked it would rescale the whole grid every
-// time the cursor crossed an operator.
+// Reserve row 2 even without a hint to keep the grid stable as the pointer
+// moves.
 status_rows :: proc(app: ^App) -> int {
 	return 3 if app.p2p_active else 2
 }
@@ -106,15 +93,14 @@ PROJECTED_BORDER_THICKNESS :: f32(2)
 
 PLAY_BORDER :: k2.Color{0x5d, 0xd0, 0x5d, 0xff} // green frame while playing
 
-// M9 connection indicator (host mode).
+// Connection indicator.
 CONN_OK :: k2.Color{0x3c, 0xb0, 0x43, 0xff} // connected: green
 CONN_BAD :: k2.Color{0xc0, 0x3a, 0x3a, 0xff} // disconnected: red
 CONN_WAIT :: k2.Color{0xc8, 0x9b, 0x3c, 0xff} // connecting: amber
 SELECT :: k2.Color{0x2c, 0x3e, 0x63, 0xff} // muted blue behind selected cells
 
-// Peer glyph palette: index chosen by hashing the peer's nickname
-// (`p2p.tint_from_name`). On the author's own jam view their ink stays white
-// (`FG`); peer-won cells use that peer's palette color. Marks still override.
+// Peer colors stay stable across joins because the palette index depends on
+// the nickname.
 REMOTE_TINTS :: [?]k2.Color {
 	{0xe6, 0x9a, 0x4c, 0xff}, // orange
 	{0xa7, 0x8b, 0xde, 0xff}, // violet
@@ -124,9 +110,7 @@ REMOTE_TINTS :: [?]k2.Color {
 	{0xd6, 0x6b, 0x5e, 0xff}, // coral
 }
 
-// The palette length is the modulus p2p.tint_from_name hashes into, so a peer's
-// color is only stable if the two agree. Catch drift at compile time rather
-// than silently wrapping a stray tint index.
+// The palette length must match the hash modulus.
 #assert(len(REMOTE_TINTS) == p2p.TINT_COUNT)
 
 DEFAULT_W :: 57
@@ -153,15 +137,12 @@ App :: struct {
 	show_guide:   bool, // Ctrl/Cmd+G operator overview
 	zoom:         f32, // Ctrl/Cmd +/- grid display scale
 
-	// Cursor blink: `blink` accumulates seconds and toggles visibility every
-	// BLINK_INTERVAL; movement resets it so the cursor is always shown while
-	// you're navigating or typing.
+	// Movement and typing reset the blink phase to visible.
 	blink:        f32,
 	blink_x:      int,
 	blink_y:      int,
 
-	// Rectangular selection: anchored at (sel_x, sel_y), extended to the
-	// cursor. Inactive selections are treated as the single cursor cell.
+	// Selection extends from the anchor to the cursor.
 	sel_active:   bool,
 	sel_x:        int,
 	sel_y:        int,
@@ -183,32 +164,24 @@ App :: struct {
 	accum:        f32, // elapsed seconds not yet consumed by ticks
 	dirty:        bool, // grid edited while paused; marks need a preview
 
-	// MIDI output (M5).
+	// MIDI output.
 	midi:         Midi,
 	sus:          [dynamic]Sus_Note, // notes awaiting their note-off
 	udp:          Udp_Output, // ';' events -> Pilot on localhost:49161
 
-	// P2P room (replaces the old Phoenix host/net link): peers stream full-grid
-	// snapshots directly over the mesh; `p2p.status` drives the connection
-	// indicator. See src/p2p/.
+	// Serverless room and remote snapshots.
 	p2p:          p2p.State,
 	p2p_active:   bool,
-	// The Phoenix relay transport (net.odin). Mutually exclusive with `p2p`
-	// above: `--net-host` and `--create-room`/`--join-room` are rejected
-	// together, so only one of these is ever live.
+	// Relay host and browser simulations.
 	host:         Host_State,
 	host_active:  bool,
 
-	// Per-cell user-edit generation for jam LWW (parallel to grid.cells).
-	// `edit_seq` is a monotonic counter; stamped cells carry the value at
-	// the time of the edit. 0 means never user-touched on this peer.
+	// Each cell stores the edit sequence at its last local edit. Zero means
+	// untouched.
 	edit_seqs:    []u64,
 	edit_seq:     u64,
 
-	// Remote view: which grid the window shows. HOST_VIEW is our own
-	// (editable) grid; any other value is that peer's view_id (join order),
-	// shown read-only. Cycled with the '`' key. Draw color is hash(name),
-	// not view_id.
+	// HOST_VIEW selects the editable grid. Remote views are read-only.
 	view_tint:    int,
 }
 
@@ -224,16 +197,14 @@ Undo_Snapshot :: struct {
 // Cap on retained undo steps; oldest are dropped past this.
 UNDO_MAX :: 128
 
-// A note-on awaiting its note-off, counted down in VM frames (the note's
-// duration). Tick-driven, matching orca-c, so tempo changes stay in sync.
+// Count down in VM frames to follow tempo changes.
 Sus_Note :: struct {
 	channel: u8,
 	note:    u8, // final MIDI note number, 0-127
 	frames:  int,
 }
 
-// Four VM frames per beat — orca-c's timing rule. The single source of
-// truth for tick length (M5 note scheduling must reuse this).
+// Orca-c advances four VM frames per beat.
 frame_seconds :: proc(bpm: int) -> f32 {
 	return 60.0 / f32(bpm) / 4.0
 }
@@ -253,17 +224,23 @@ default_nick :: proc() -> string {
 	return fmt.tprintf("%s-%s", user, string(suffix[:]))
 }
 
+// An empty file names a new sketch. Only the editor chooses its dimensions.
+sketch_grid :: proc(data: []u8) -> (orca.Grid, orca.Parse_Error) {
+	grid, err := orca.parse_field(data)
+	if err == .No_Rows {
+		return orca.make_grid(DEFAULT_W, DEFAULT_H), .None
+	}
+	return grid, err
+}
+
 main :: proc() {
 	when MALLORCA_PROFILE {
 		prof_boot = prof_now()
 	}
 	app: App
 
-	// Args: an optional .orca file path, an optional --debug flag, and the p2p
-	// room flags below, in any order. The first non-flag argument is the file.
-	//
-	//   [--create-room | --join-room=<HASH>] [--room-name=<NAME>] [--nick=<NICK>]
-	//   [--private] [--no-mdns] [--no-dht] [--no-relay] [--max-peers=<N>]
+	// The first positional argument is the patch path. Flags may appear in any
+	// order.
 	debug := false
 	// Relay transport (net.odin, docs/m6-network-protocol.md).
 	net_spike := false
@@ -277,8 +254,7 @@ main :: proc() {
 	nick_set := false
 
 	for arg in os.args[1:] {
-		// Profiling flags exist only in a -define:MALLORCA_PROFILE=true build;
-		// consumed here so the switch below stays exactly as it ships.
+		// Only instrumented builds recognize the profiling flags.
 		when MALLORCA_PROFILE {
 			if prof_parse_arg(arg) {
 				continue
@@ -337,8 +313,7 @@ main :: proc() {
 		os.exit(1)
 	}
 	p2p_requested := has_create || has_join
-	// One transport per run. They keep separate rosters and separate meanings
-	// for `view_tint`, and nothing reconciles the two.
+	// A view ID belongs to one transport and cannot address both rosters.
 	if net_host && p2p_requested {
 		fmt.eprintln("mallorca: --net-host and --create-room/--join-room are mutually exclusive")
 		os.exit(1)
@@ -365,12 +340,7 @@ main :: proc() {
 
 	app.debug = debug
 
-	// p2p.open must succeed (or fail) before the window opens: on success the
-	// full room hash is on stdout for a peer to join with; on failure the app
-	// exits without ever creating a window.
-	// Windowed relay host: connect and simulate remote players in the
-	// background. The window renders/edits our own grid; the link indicator
-	// shows connection status.
+	// The relay host can keep editing locally if the connection fails.
 	if net_host {
 		st, ok := host_connect(room)
 		app.host = st
@@ -413,7 +383,7 @@ main :: proc() {
 			}
 			os.exit(1)
 		}
-		g, err := orca.parse_field(data)
+		g, err := sketch_grid(data)
 		delete(data)
 		if err != .None {
 			fmt.eprintfln("mallorca: failed to load %q: %v", app.file_name, err)
@@ -460,33 +430,27 @@ main :: proc() {
 		int(math.ceil(f32(2 * INITIAL_FONT_SIZE * STATUS_SCALE * LINE_EM + MARGIN)))
 	k2.init(window_w, window_h, "mallorca", {window_mode = .Windowed_Resizable})
 	defer k2.shutdown()
-	// karl2d has an NSApplication by now; give its Dock tile the island icon
-	// for the runs that are not launched from bin/Mallorca.app.
+	// AppKit has created NSApplication by this point.
 	set_dock_icon()
 	setup_menu_bar()
 	when MALLORCA_PROFILE {
 		prof_init_us = prof_us_since(prof_boot)
-		// Start the clock and the run window only once the window is up, so
-		// discovery and font baking don't count against the sampled interval.
+		// Exclude discovery and window setup from the sampling interval.
 		prof_run_start = prof_now()
 		if prof_run_seconds > 0 && !prof_no_play && !app.playing {
 			toggle_play(&app)
 		}
 	}
 
-	// Dynamic font: bakes glyphs on demand, so it stays sharp at any
-	// window-derived size.
+	// Bake glyphs at the current display size.
 	font := k2.load_dynamic_font_from_bytes(FONT_DATA)
 	defer k2.destroy_font(font)
-	// Separate italic face for the hover readout; karl2d can't shear an
-	// upright font, so we bake a real italic instead.
+	// karl2d cannot shear upright glyphs.
 	font_italic := k2.load_dynamic_font_from_bytes(FONT_ITALIC_DATA)
 	defer k2.destroy_font(font_italic)
 
 	for {
-		// Drain autoreleased AppKit/GL objects every frame. Neither karl2d
-		// nor a non-bundle executable sets up a per-frame pool, so without
-		// this, memory grows unboundedly while idle.
+		// Drain AppKit and GL temporaries each frame to bound idle memory use.
 		pool := NS.AutoreleasePool.alloc()->init()
 		when MALLORCA_PROFILE {
 			t_frame := prof_now()
@@ -538,9 +502,7 @@ main :: proc() {
 			update_blink(&app)
 			tick_status(&app)
 
-			// The window shows either our own grid or a remote player's
-			// (read-only, in that player's color). Layout follows whichever
-			// grid is on screen, since sizes can differ.
+			// Fit the displayed grid. Remote dimensions can differ from ours.
 			view, has_view := viewed_sim(&app)
 			disp := view.grid if has_view else app.grid
 			hud := status_font(disp)
@@ -638,9 +600,7 @@ key_repeats :: proc(app: ^App, slot: int, key: k2.Keyboard_Key) -> bool {
 	return false
 }
 
-// Shifted glyphs for non-letter keys on a US layout, covering Orca's
-// I/O operators: ! (CC), # (comment), % (mono), * (bang), : (note),
-// ? (pitch bend); plus ; (UDP) and = (OSC) unshifted.
+// US keyboard symbols, including shifted I/O operators.
 Glyph_Key :: struct {
 	key:     k2.Keyboard_Key,
 	base:    u8, // 0 = no glyph without shift
@@ -665,8 +625,7 @@ GLYPH_KEYS :: [?]Glyph_Key {
 }
 
 handle_input :: proc(app: ^App) {
-	// Orca's operator guide is a modal overlay: Ctrl/Cmd+G toggles it from
-	// any view, Escape closes it, and no edit/play input leaks through.
+	// The modal guide consumes input in every view.
 	if ctrl_held() && k2.key_went_down(.G) {
 		app.show_guide = !app.show_guide
 		if app.show_guide && app.audition {
@@ -682,9 +641,7 @@ handle_input :: proc(app: ^App) {
 		return
 	}
 
-	// Audition tone: hold Enter to sound middle C (MIDI note 60) on channel
-	// 0, whether playing or not — a quick way to check the MIDI output and
-	// synth routing. The play border lights while it sounds.
+	// Audition middle C independently of playback.
 	held := k2.key_is_held(.Enter)
 	if held && !app.audition {
 		midi_note_on(&app.midi, 0, AUDITION_NOTE, 100)
@@ -694,14 +651,12 @@ handle_input :: proc(app: ^App) {
 		app.audition = false
 	}
 
-	// P2p: cycle the window between our own grid and each remote peer's grid.
-	// '`' steps forward, Shift+'`' backward.
+	// Cycle views before enforcing read-only input.
 	if (app.p2p_active || app.host_active) && k2.key_went_down(.Backtick) {
 		cycle_view(app, -1 if shift_held() else +1)
 	}
 
-	// While viewing a remote player's grid the window is read-only: only the
-	// view cycle (above) and play/pause act; all edits are suppressed.
+	// Remote views still allow playback control.
 	if _, viewing := viewed_sim(app); viewing {
 		if k2.key_went_down(.Space) {
 			toggle_play(app)
@@ -709,9 +664,7 @@ handle_input :: proc(app: ^App) {
 		return
 	}
 
-	// Ctrl/Cmd shortcuts own the whole key event: save, step, resize,
-	// clipboard, select-all. Handled first so those keys never leak into
-	// movement or glyph entry.
+	// Consume shortcuts before movement or glyph entry.
 	if ctrl_held() {
 		handle_shortcuts(app)
 		return
@@ -754,9 +707,7 @@ handle_input :: proc(app: ^App) {
 		set_status(app, fmt.aprintf("insert %s", "on" if app.insert_mode else "off"))
 	}
 
-	// Clearing. Backspace deletes the previous cell in insert mode
-	// (typewriter-style); Delete and '.' always clear in place. Shifted
-	// '.' is the BPM key above, not a clear.
+	// Only Backspace moves left in insert mode. Shift+Period controls tempo.
 	if key_repeats(app, 4, .Backspace) {
 		if app.insert_mode {
 			app.cursor_x = max(app.cursor_x - 1, 0)
@@ -797,8 +748,7 @@ handle_input :: proc(app: ^App) {
 
 // Ctrl/Cmd chords. Ctrl+arrows resize the grid; the rest are single keys.
 handle_shortcuts :: proc(app: ^App) {
-	// '+' is Shift+'=' on the main keyboard. Looking for Equal while the
-	// modifier is held supports Ctrl/Cmd+'+' (and the conventional '=' alias).
+	// Equal covers both the main keyboard plus chord and its unshifted alias.
 	if k2.key_went_down(.Equal) {adjust_zoom(app, +ZOOM_STEP)}
 	if k2.key_went_down(.Minus) {adjust_zoom(app, -ZOOM_STEP)}
 	if k2.key_went_down(.Left) {resize_grid_by(app, -1, 0)}
@@ -807,9 +757,7 @@ handle_shortcuts :: proc(app: ^App) {
 	if k2.key_went_down(.Down) {resize_grid_by(app, 0, +1)}
 	if k2.key_went_down(.S) {save(app)}
 	if k2.key_went_down(.F) {
-		// Single-step one frame (orca-c's Ctrl+F). Release the previous
-		// step's notes first so a manually stepped note never hangs past
-		// the next step regardless of its programmed duration.
+		// A manual step ends the previous notes regardless of their duration.
 		flush_notes(&app.midi, &app.sus)
 		step_tick(app)
 	}
@@ -846,16 +794,9 @@ toggle_play :: proc(app: ^App) {
 // REMOTE VIEWS //
 //--------------//
 
-// app.view_tint == HOST_VIEW means the window shows the host's own (editable)
-// grid; any other value selects the remote player with that view_id.
 HOST_VIEW :: -1
 
-// The remote peer's sim currently on screen, or nil when we're showing our
-// own grid (or the viewed peer has since left).
-// What the renderer needs from a remote participant, whichever transport
-// produced it. The relay ticks a VM per player (`Host_Sim`) while the mesh
-// keeps untickable snapshot replicas (`p2p.Peer_Sim`), so the two keep their
-// own structs and only this projection is shared.
+// Render data common to relay simulations and mesh snapshots.
 Remote_View :: struct {
 	grid:  orca.Grid,
 	marks: []orca.Mark,
@@ -864,14 +805,13 @@ Remote_View :: struct {
 	tick:  uint,
 }
 
-// The remote participant on screen, or ok=false when we're showing our own
-// grid (or the one being viewed has since left).
+// Returns ok=false for the local view or a peer that has left.
 viewed_sim :: proc(app: ^App) -> (view: Remote_View, ok: bool) {
 	if app.view_tint == HOST_VIEW {
 		return
 	}
-	// Relay mode keys the view on `tint`, mesh mode on `view_id`; only one
-	// transport is ever active, so the two never race for `view_tint`.
+	// The relay uses tint as the lookup key. Mesh peers have separate view
+	// IDs.
 	if app.host_active {
 		for _, sim in app.host.sims {
 			if sim.tint == app.view_tint {
@@ -896,8 +836,7 @@ remote_tint :: proc(tint: int) -> k2.Color {
 	return tints[tint %% len(tints)]
 }
 
-// Step the window's view across participants: our own grid (HOST_VIEW) then
-// each remote peer in join order (view_id), wrapping around. `dir` is +1 or -1.
+// Cycle through local and remote grids with wraparound.
 cycle_view :: proc(app: ^App, dir: int) {
 	if !app.p2p_active && !app.host_active {
 		return
@@ -1047,9 +986,7 @@ copy_selection :: proc(app: ^App) {
 			app.clip_cells[y * w + x] = orca.grid_get(app.grid, x0 + x, y0 + y)
 		}
 	}
-	// Mirror the block to the system pasteboard (rows joined by '\n') so it can
-	// be pasted into other apps, and so our own paste — which prefers the
-	// system clipboard — round-trips an in-app copy faithfully.
+	// Mirror the selection so other applications can paste it.
 	system_clipboard_write(clip_to_text(app, context.temp_allocator))
 	if app.debug {
 		fmt.eprintfln(
@@ -1095,9 +1032,8 @@ clip_to_text :: proc(app: ^App, allocator := context.allocator) -> string {
 	return strings.to_string(b)
 }
 
-// Paste at the cursor. Prefers the system pasteboard so a pattern copied from
-// anywhere drops into the grid; falls back to the internal block clipboard
-// when the pasteboard has no usable text.
+// Use the internal block only when the system pasteboard has no usable
+// text.
 paste_clip :: proc(app: ^App) {
 	if text, ok := system_clipboard_read(context.temp_allocator); ok {
 		if app.debug {
@@ -1192,9 +1128,7 @@ resize_grid_by :: proc(app: ^App, dw, dh: int) {
 // UNDO //
 //------//
 
-// Snapshot the grid and cursor before a mutating edit. Coalescing is left to
-// callers; every call here records one undo step. Oldest steps past UNDO_MAX
-// are dropped.
+// Each call records one undo step. Callers decide which edits to group.
 push_undo :: proc(app: ^App) {
 	snap := Undo_Snapshot {
 		cells    = make([]u8, len(app.grid.cells)),
@@ -1272,9 +1206,7 @@ clear_undo :: proc(app: ^App) {
 // SIMULATION //
 //------------//
 
-// Cap on ticks consumed per rendered frame, so a stall (window drag,
-// sleep) doesn't fire a burst of catch-up ticks. (Mallorca policy;
-// orca-c has no such cap.)
+// Limit catch-up bursts after stalls. Orca-c has no such cap.
 MAX_TICKS_PER_FRAME :: 8
 
 step_tick :: proc(app: ^App) {
@@ -1285,10 +1217,7 @@ step_tick :: proc(app: ^App) {
 	app.dirty = false
 }
 
-// Count down every sustained note by one frame; send note-off for any that
-// reach the end of their duration.
-// The note scheduler takes (midi, sus) rather than the whole App so both the
-// GUI host and the headless network host (net.odin) share one implementation.
+// Release expired notes once per VM frame across all grids.
 advance_notes :: proc(midi: ^Midi, sus: ^[dynamic]Sus_Note) {
 	i := 0
 	for i < len(sus) {
@@ -1428,8 +1357,7 @@ set_status :: proc(app: ^App, msg: string) {
 	app.status_timer = STATUS_MSG_SECONDS
 }
 
-// Advance the cursor blink. Any cursor movement resets the phase to fully
-// visible, so the cursor never blinks away the instant you move or type.
+// Advance the cursor blink phase.
 update_blink :: proc(app: ^App) {
 	if app.cursor_x != app.blink_x || app.cursor_y != app.blink_y {
 		app.blink = 0
@@ -1459,20 +1387,13 @@ Layout :: struct {
 	cell_w:    f32,
 	cell_h:    f32,
 	font_size: f32,
-	// Top-left of the grid in window coordinates. Not a constant `MARGIN` any
-	// more: the grid is centred in whatever the status band leaves, so the
-	// letterbox has to be carried rather than assumed.
+	// Grid origin after centering above the HUD.
 	origin_x:  f32,
 	origin_y:  f32,
 }
 
-// Fit the grid into the window above `band`, scaling to whichever axis binds
-// first so the whole grid is always on screen at zoom 1, then centre it in the
-// leftover. Keyboard zoom multiplies that fit without changing the simulation
-// grid (zooming in may overflow the band — same tradeoff as before the HUD fit).
-//
-// This used to fit width only, which is why the grid could run past the bottom
-// of the window and under the HUD.
+// At 1× zoom the whole grid fits above the HUD. Larger zoom factors may
+// extend it into the status band.
 compute_layout :: proc(grid: orca.Grid, band: f32, zoom: f32) -> Layout {
 	avail_w := f32(k2.get_screen_width()) - MARGIN * 2
 	avail_h := f32(k2.get_screen_height()) - band - MARGIN * 2
@@ -1490,8 +1411,6 @@ compute_layout :: proc(grid: orca.Grid, band: f32, zoom: f32) -> Layout {
 	}
 }
 
-// Solid frame just inside the window edges signalling play state:
-// green while playing, nothing while paused.
 draw_border :: proc(app: ^App, grid: orca.Grid, layout: Layout) {
 	// Green frame while playing, or while the Enter audition tone sounds.
 	if !app.playing && !app.audition {
@@ -1506,8 +1425,7 @@ draw_border :: proc(app: ^App, grid: orca.Grid, layout: Layout) {
 	k2.draw_rect_outline(rect, BORDER_THICKNESS, PLAY_BORDER)
 }
 
-// A small square in the top-right showing p2p room connection status.
-// Drawn only when a room is open.
+// Show the active transport’s status. Solo sessions have no indicator.
 draw_conn :: proc(app: ^App) {
 	color := CONN_BAD
 	switch {
@@ -1537,9 +1455,8 @@ draw_conn :: proc(app: ^App) {
 // M10 HOVER READOUT //
 //-----------------//
 
-// Full operator names for the hover readout (M10). Mirrors the op_* procs in
-// core/sim.odin; lowercase operators are qualified because they only run next
-// to a bang. Returns "" for non-operator cells (`.`, digits, bare data).
+// Return an empty string for non-operators. Lowercase names include their
+// bang requirement.
 operator_name :: proc(glyph: u8) -> string {
 	switch glyph {
 	case 'A':
@@ -1714,9 +1631,7 @@ OPERATOR_OVERVIEW :: [?]Operator_Overview_Entry {
 	{"=", "osc(path): Send OSC message."},
 }
 
-// Full-window guide modeled on Orca's Cmd/Ctrl+G overview. Try one through
-// four columns and choose whichever yields the largest type that fits both
-// available dimensions.
+// Choose the largest readable type that fits in one to four columns.
 draw_operator_overview :: proc(app: ^App, font: k2.Font) {
 	if !app.show_guide {
 		return
@@ -1803,16 +1718,8 @@ click_cell :: proc(app: ^App, layout: Layout, pointer: k2.Vec2) {
 	app.blink = 0
 }
 
-// Show the operator or argument beneath the mouse, falling back to the keyboard
-// edit cursor when the pointer has no hint. The fallback is disabled while
-// viewing another player's grid because the local edit cursor is not displayed
-// there. Drawn on its own line just above the status bar (right-aligned) so a
-// long status line can't cover it. `font` is the bundled italic face (see
-// FONT_ITALIC_DATA / main).
-//
-// Note: the readout only appears while the window is focused — macOS delivers
-// mouse-moved events to the key window only, so an unfocused window reports a
-// stale pointer.
+// Prefer the pointer hint. Only the editable view can fall back to the
+// keyboard cursor.
 draw_hover_readout :: proc(
 	hud: f32,
 	grid: orca.Grid,
@@ -1847,7 +1754,6 @@ draw_hover_readout :: proc(
 		w = k2.measure_text(name, size, font).x
 	}
 	x := f32(k2.get_screen_width()) - MARGIN - w
-	// Row 2, sharing it with the peer legend, which is left-aligned.
 	y := status_row_y(hud, 2)
 	color := ARGUMENT_HINT if is_argument else SECONDARY
 	k2.draw_text(name, {x, y}, size, color, font)
@@ -1868,9 +1774,7 @@ draw_selection :: proc(app: ^App, layout: Layout) {
 	k2.draw_rect(rect, SELECT)
 }
 
-// `base` is the default glyph color (the host's white for our grid; a remote
-// player's tint for their grid). Empty-cell ruler/dim and per-cell marks
-// override it exactly as before.
+// Marks and empty-cell styling take precedence over the view color.
 draw_grid :: proc(
 	grid: orca.Grid,
 	marks: []orca.Mark,
@@ -1915,8 +1819,7 @@ draw_grid :: proc(
 			buf[0] = glyph
 			k2.draw_text(string(buf[:]), pos, layout.font_size, color, font)
 			if .Projected in mark {
-				// Draw only exposed edges so adjacent projected cells read as
-				// one destination region rather than a row of boxed cells.
+				// Outline the destination as one region by skipping shared edges.
 				thickness := PROJECTED_BORDER_THICKNESS
 				if y == 0 || .Projected not_in marks[(y - 1) * grid.width + x] {
 					k2.draw_rect({pos.x, pos.y, layout.cell_w, thickness}, PROJECTED)
@@ -1989,8 +1892,7 @@ draw_status :: proc(hud: f32, app: ^App, font: k2.Font, layout: Layout) {
 		if app.midi.ok {
 			mode = fmt.tprintf("%s  midi%s", mode, "+dev" if app.midi.has_dest else "")
 		}
-		// P2p mode: show how many remote peers are connected and how to view
-		// their grids. A live 0 here means nobody else has joined this room.
+		// A connected room can have zero remote participants.
 		if app.p2p_active {
 			n := len(app.p2p.sims)
 			hint := "  ` to view" if n > 0 else ""
@@ -2008,8 +1910,6 @@ draw_status :: proc(hud: f32, app: ^App, font: k2.Font, layout: Layout) {
 			mode,
 		)
 	}
-	// The status line is heads-up/debug info, so draw it smaller than the
-	// grid glyphs (60%) to keep it fitting within the window width.
 	size := hud
 	k2.draw_text(text, {MARGIN, status_row_y(hud, 1)}, size, STATUS, font)
 }
@@ -2025,9 +1925,8 @@ jam_sims_ordered :: proc(app: ^App) -> []^p2p.Peer_Sim {
 	return order[:]
 }
 
-// Visible glyph + tint for one jam cell (LWW user ink, else legacy overlay).
-// `remotes` is a caller-owned scratch buffer, refilled each call and passed in
-// so a full-grid redraw doesn't allocate one slice per cell per frame.
+// Return the winning glyph and tint. Reuse caller scratch space across
+// cells to avoid per-cell allocations.
 jam_cell_at :: proc(
 	app: ^App,
 	x, y: int,
@@ -2132,9 +2031,7 @@ draw_jam_grid :: proc(app: ^App, font: k2.Font, layout: Layout) {
 	}
 }
 
-// Room status: room name, peer count, truncated hash, and the copy-id hint,
-// on its own HUD line above the legend/status lines. Shown only while a p2p
-// room is open.
+// Room details occupy a separate HUD row while the mesh is active.
 draw_room_status :: proc(hud: f32, app: ^App, font: k2.Font, layout: Layout) {
 	if !app.p2p_active {
 		return
@@ -2159,13 +2056,9 @@ draw_room_status :: proc(hud: f32, app: ^App, font: k2.Font, layout: Layout) {
 	k2.draw_text("^R copy id", {x, y}, size, STATUS, font)
 }
 
-// Apply what a roster tick decided. The p2p package is deliberately unaware of
-// `App` — it returns outcomes and this is where they land, so the mesh layer
-// never reaches into the host's status line or transport clock.
+// Apply roster changes to the host clock, MIDI and status line.
 apply_roster :: proc(app: ^App, res: p2p.Roster_Result) {
-	// res.statuses live in roster_tick's allocator (temp by default), but
-	// set_status takes heap ownership and frees on expiry — clone so it never
-	// frees recycled temp memory.
+	// set_status takes heap ownership. The roster may use temporary storage.
 	for line in res.statuses {
 		set_status(app, strings.clone(line))
 	}
@@ -2180,8 +2073,7 @@ apply_roster :: proc(app: ^App, res: p2p.Roster_Result) {
 	}
 }
 
-// Truncate the bare room hash for HUD display (first10…last6). `app.p2p.hash`
-// is already glyph-free; this only shortens.
+// Abbreviate the room hash for display only.
 @(private = "file")
 p2p_hash_display :: proc(hash: string) -> string {
 	if len(hash) <= 16 {
@@ -2190,10 +2082,7 @@ p2p_hash_display :: proc(hash: string) -> string {
 	return fmt.tprintf("%s…%s", hash[:10], hash[len(hash) - 6:])
 }
 
-// Legend (M8): a compact row of colored name chips just above the status line,
-// mapping each remote player's tint to their name. Drawn only in host mode and
-// only when at least one remote player is connected (otherwise the status
-// line's "N remote" already says everything).
+// Map connected players to their display colors.
 draw_legend :: proc(hud: f32, app: ^App, font: k2.Font, layout: Layout) {
 	if !app.p2p_active || len(app.p2p.sims) == 0 {
 		return
@@ -2205,13 +2094,11 @@ draw_legend :: proc(hud: f32, app: ^App, font: k2.Font, layout: Layout) {
 	slice.sort_by(order[:], proc(a, b: ^p2p.Peer_Sim) -> bool {return a.view_id < b.view_id})
 
 	size := hud
-	// Row 2, sharing it with the hover readout, which is right-aligned.
 	y := status_row_y(hud, 2)
 	x := f32(MARGIN)
 	dot := size * 0.6
 	for sim in order {
 		name := sim.name if sim.name != "" else "player"
-		// Filled swatch in the player's name-hash color, then their name.
 		k2.draw_rect(k2.Rect{x, y + (size - dot) * 0.5, dot, dot}, remote_tint(sim.tint))
 		x += dot + size * 0.35
 		k2.draw_text(name, {x, y}, size, remote_tint(sim.tint), font)

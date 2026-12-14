@@ -1,9 +1,7 @@
 defmodule MallorcaServerWeb.RoomLive do
   @moduledoc """
-  The single demo room: one browser view for every connected session. Browsers
-  receive an operator name automatically and can select any active session to
-  watch it. A browser may only edit its own session; the native host and other
-  browser sessions are read-only.
+  Displays the selected session in the demo room.
+  Each browser can edit its own grid and watch any other grid.
   """
   use MallorcaServerWeb, :live_view
 
@@ -100,8 +98,7 @@ defmodule MallorcaServerWeb.RoomLive do
     {:noreply, apply_paste(socket, text)}
   end
 
-  # Only the browser's own session is editable. Selecting the native host or
-  # another browser turns this view into a spectator.
+  # Spectators keep their own session but cannot edit the selected grid.
   defp handle_key(%{assigns: %{selected_pid: selected, pid: own}} = socket, _key)
        when selected != own,
        do: socket
@@ -138,7 +135,7 @@ defmodule MallorcaServerWeb.RoomLive do
     end
   end
 
-  # Send the edit to the host and echo it locally (reconciled by the next snapshot).
+  # Echo the keystroke immediately. The next host snapshot replaces it.
   defp put_edit(socket, ch) do
     %{code: code, pid: pid, cx: x, cy: y, rows: rows} = socket.assigns
 
@@ -157,8 +154,7 @@ defmodule MallorcaServerWeb.RoomLive do
   defp glyph?(<<c>>) when c in 33..126, do: true
   defp glyph?(_), do: false
 
-  # Paste a multi-line block at the cursor: overlay locally and send the host a
-  # single `paste` message (reconciled by the next snapshot).
+  # Send the entire block in one message and preview it at the cursor.
   defp apply_paste(%{assigns: %{rows: []}} = socket, _text), do: socket
 
   defp apply_paste(%{assigns: %{selected_pid: selected, pid: own}} = socket, _text)

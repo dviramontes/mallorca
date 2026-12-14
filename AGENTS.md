@@ -1,8 +1,5 @@
 # AGENTS.md
 
-This file provides guidance to Claude Code (claude.ai/code) and other coding
-agents when working with code in this repository.
-
 Mallorca is a native [Odin](https://odin-lang.org/) port of
 [Orca](https://github.com/hundredrabbits/Orca), the livecoding sequencer.
 [Orca-c](https://github.com/hundredrabbits/Orca-c) (not the JS version) is the
@@ -10,69 +7,47 @@ semantic reference for all VM behavior.
 
 ## Setup (required before first build)
 
-karl2d and fofoca are vendored dependencies, neither committed (`karl2d/` and
-`fofoca/` are both gitignored). You **must** run `just setup` before any
-build/check/run, or imports fail and the staticlib has no manifest to build
-from:
+Run `just setup` before any build, check, or launch. It fetches karl2d
+and [fofoca](https://github.com/fofoca-network/fofoca) into ignored directories.
+Both checkouts use detached HEADs to keep them at the exact `karl2d_rev`
+and `fofoca_rev` commits in the `Justfile`.
 
-```sh
-just setup   # clones both at their pinned commits
-```
+Treat both directories as disposable. Never commit in either. You can rerun
+setup safely. It removes only the known legacy macOS modifier patch.
 
-The pins are `karl2d_rev` and `fofoca_rev` in the `Justfile`. Update either
-deliberately. Re-running setup is safe. karl2d now handles macOS modifier keys
-upstream, and setup removes the exact legacy patch from existing checkouts.
+### Building fofoca
 
-Both land on a **detached HEAD**, on purpose. The Justfile claims an exact
-commit for each, and a checkout sitting on a branch could be moved by a stray
-`git pull` while the pin still said otherwise. Detaching makes the pin true.
-Treat `karl2d/` and `fofoca/` as disposable build inputs — `just setup`
-re-derives them at any time — and do not commit in either.
+Install rustup. The first build needs network access for the pinned Rust
+toolchain and patched `iroh` and `iroh-gossip` dependencies.
 
-`fofoca/` is a gitignored clone of
-[fofoca-network/fofoca](https://github.com/fofoca-network/fofoca), the Rust
-cargo workspace behind the p2p mesh FFI (see
-[docs/p2p-protocol.md](docs/p2p-protocol.md)). To change the engine, work in
-your own clone of that repo on a branch, push there, then bump `fofoca_rev`
-here and re-run `just setup`. For a quick iteration you can edit `fofoca/`
-in place and run `just check` to rebuild the staticlib and relink Odin against
-it, but nothing there survives the next `setup` unless you have pushed it. Its
-`rust-toolchain.toml` pins the toolchain (rustup installs it automatically on
-first `cargo` invocation inside that directory); building it requires rustup
-and network access to fetch its patched `iroh`/`iroh-gossip` git dependencies
-on a cold machine. `just fofoca` builds it and copies the staticlib to
-`fofoca/lib/`; every `check`/`run`/`build`/`release`/`bundle`/`test`
-recipe depends on `fofoca`, so this is normally automatic (a no-op ~0.2s once
-built). It dominates the build: it is 96.7% of the release binary, and it is
-linked whether or not a room is ever opened. `just measure` quantifies that and
-the runtime cost — see [docs/ffi-cost.md](docs/ffi-cost.md), and `just profile`
-for a build with the timing instrumentation compiled in.
-[mesh-slimming.md](https://github.com/fofoca-network/fofoca/blob/main/docs/mesh-slimming.md)
-root-causes those numbers and drove the crate split; it moved to the fofoca
-repo with the engine.
+The native recipes invoke `just fofoca` automatically. It builds the FFI
+static library and copies it to `fofoca/lib/`. All native builds link it,
+including solo sessions.
 
-Mallorca has two independent multiplayer transports, chosen at launch and
-never both in one session:
+For a quick experiment, edit `fofoca/` locally and run `just check`.
+For a lasting change, push a branch from a separate clone of the engine,
+update `fofoca_rev` here, and rerun `just setup`. Change either pin deliberately.
 
-- **Serverless mesh** (`--create-room` / `--join-room`) — native peers stream
-  snapshots to each other over fofoca. See below and
-  [docs/p2p-protocol.md](docs/p2p-protocol.md).
-- **Phoenix relay** (`--net-host`, needs `just server`) — the Elixir app in
-  `server/` accepts a host over TCP on :4001 and serves browser players at
-  `http://localhost:4000/room/MYROOM`, plus an admin dashboard at `/admin`.
-  See [docs/m6-network-protocol.md](docs/m6-network-protocol.md).
+Use `just profile` for timing instrumentation. Check the
+[baseline limitation](docs/ffi-cost.md#method) before using `just measure`. The engine repository
+documents the [crate split](https://github.com/fofoca-network/fofoca/blob/main/docs/mesh-slimming.md).
 
-They differ in more than transport: the relay runs a VM per remote player on
-the host and replays their edits, while the mesh treats peers as snapshot
-replicas that are never ticked locally. `src/net.odin` is the relay client;
-`src/p2p/` is the mesh. Only the small `Remote_View` projection in
-`main.odin` is shared between them.
+## Multiplayer
+
+Choose one transport at launch. They share the `Remote_View` rendering
+interface in `main.odin`.
+
+- **[Mesh](docs/p2p-protocol.md)** (`--create-room` or `--join-room`).
+  `src/p2p/` stores remote grids as snapshots. Never tick them locally.
+- **[Phoenix relay](docs/m6-network-protocol.md)** (`--net-host`).
+  `src/net.odin` applies browser edits and ticks one VM per player.
+  See the [launch instructions](README.md#browser-players).
 
 ## Commands
 
 ```sh
-just check              # odin check both packages (src and src/core) independently
-just test               # run core package tests (odin test src/core)
+just check              # type-check src, src/core and src/p2p
+just test               # test all three packages
 just run [file]         # debug build & run, optionally loading an .orca file
 just create-room [file] # run and open a new p2p room
 just join-room <hash> [file]  # run and join an existing p2p room
@@ -82,44 +57,23 @@ just bundle             # optimized, ad-hoc signed bin/Mallorca.app
 just clean               # remove bin/
 ```
 
-The three launch recipes run `bin/Mallorca.app/Contents/MacOS/mallorca`, not the
-bare binary: macOS reads the Dock/Finder icon and the app name from the bundle's
-`Info.plist`, so an unbundled executable gets a placeholder icon and the name
-"mallorca". Exec'ing the binary inside the bundle rather than `open`ing the app
-keeps stdout, argv and the working directory, so relative `.orca` paths still
-resolve. `build` and `bundle` write the same `bin/Mallorca.app` — whichever ran
-last decides whether the bundled binary is the debug or the optimized one.
+### macOS builds
 
-Two macOS details the recipes handle, both easy to reintroduce:
+`just build` and `just bundle` both replace `bin/Mallorca.app`. The last
+recipe determines whether it contains a debug or optimized binary.
 
-- Every build passes `-minimum-os-version:11.0.0` (`min_os` in the `Justfile`).
-  Odin 2026-07a otherwise stamps `LC_BUILD_VERSION minos 28.0` — one past the
-  installed SDK, and past the running system — and LaunchServices then refuses
-  the bundle with error `-10825`, drawing a prohibitory badge over the icon.
-  The flag makes `ld` warn that some `libfofoca_ffi.a` objects (blake3's and
-  sha2's `cc`-compiled asm) were built for 27.0 — expected, and not worth
-  pinning `MACOSX_DEPLOYMENT_TARGET` for: those crates ignore it.
-- `just bundle` re-signs with `codesign --force --sign -`. The linker's ad-hoc
-  signature is made before the bundle exists, so it leaves `Info.plist=not bound`
-  and `Sealed Resources=none`.
+Keep `min_os` in sync with the bundle's minimum system version. Expect
+linker warnings about Rust dependencies built for newer macOS versions.
+Those builds ignore `MACOSX_DEPLOYMENT_TARGET`.
 
-`src/icon.odin` additionally embeds `assets/mallorca.icns` and sets it as the
-Dock tile at startup, which is what a bare `bin/mallorca` (outside the bundle)
-relies on.
+Use `just bundle` for a signed app. A linker signature alone leaves
+`Info.plist=not bound` and `Sealed Resources=none`.
 
-`just icon` regenerates `assets/icon/mallorca.iconset/` and
-`assets/mallorca.icns` from the CoreGraphics scene in
-`assets/icon/render_icon.swift` (`assets/icon/island.svg` describes the same
-scene, but nothing rasterizes it — there is no SVG rasterizer on the build
-machine). The scene is drawn in a 1024 space and `makeImage` places it on
-Apple's grid: a body covering 824 of the 1024 canvas, a drop shadow at 256px and
-up, and the corner from `squirclePath` rather than a circular arc. Those numbers
-come from tracing the alpha edge of Terminal's, Notes' and Finder's icns, which
-are identical to the pixel: the corner fits a superellipse with a box of 0.3013
-of the body and an exponent of 2.85 to within 1.1px rms, where the documented
-circular radius of 185.4 is 3x worse. Getting the grid wrong is visible — a
-full-bleed icon, which is what this repo shipped until `just icon` existed,
-stands ~24% larger than every neighbour in the Dock.
+Edit `assets/icon/render_icon.swift` and run `just icon` to regenerate
+the iconset and `assets/mallorca.icns`. The SVG is a reference.
+Keep the Dock sizing and corner geometry documented in the Swift source.
+
+### Direct Odin commands
 
 Run a single core test by name:
 
@@ -128,17 +82,14 @@ odin test src/core -define:ODIN_TEST_NAMES=core.test_midi_note_numbers
 ```
 
 **Every `odin` invocation for the `src` package must pass
-`-define:KARL2D_AUDIO_BACKEND=nil`** (the `Justfile` recipes already do). The
-CoreAudio backend is unused and leaks memory in AudioToolbox internals while
-idle; MIDI in M5 will use CoreMIDI directly, not this backend.
+`-define:KARL2D_AUDIO_BACKEND=nil`**. The Justfile supplies this flag.
 
 Currently macOS-only: `src/main.odin` imports `core:sys/darwin/Foundation`.
 Guard platform code with `#+build` when porting to other OSes.
 
 ## Architecture
 
-Two Odin packages mirror orca-c's clean split between the simulation VM and all
-I/O. This separation is the backbone of the project — preserve it.
+Keep the VM independent of all I/O.
 
 - **`src/core/` (package `core`)** — the VM. Has **no** rendering, timing,
   MIDI, or filesystem access, which keeps it testable headlessly.
@@ -149,19 +100,17 @@ I/O. This separation is the backbone of the project — preserve it.
     output**: cleared at the start of every tick, written during the scan
     (lock/sleep suppress later evaluation within the same tick), read by the UI
     for highlighting. Never persistent simulation input.
-  - `events.odin` — the `Event` union (5 orca-c variants: MIDI note, MIDI CC,
-    MIDI pitch bend, OSC ints, UDP string). The VM only *produces* these; the
-    host decides delivery. Delivery is deferred to M5, so events are currently
-    discarded.
+  - `events.odin` defines the five Orca-c event variants. Only the host
+    delivers events. See [MIDI](README.md#midi-output) and
+    [other outputs](README.md#other-outputs).
   - `sim.odin` — the VM. `run_tick` scans the grid top-left to bottom-right;
     uppercase operators run every frame, lowercase only on a neighboring `*`
     bang. One big `switch` in `run_tick` dispatches each glyph to its `op_*`
     proc.
 
-- **`src/p2p/` (package `p2p`)** — serverless rooms: the room state machine,
-  the mesh worker thread that owns every FFI call, and jam compose. Knows
-  nothing about `App` — `roster_tick` returns a `Roster_Result` the host
-  applies (`apply_roster` in `main.odin`), which is what lets `main` import it.
+- **`src/p2p/` (package `p2p`)** owns rooms, the FFI worker and jam composition.
+  Keep `App` out of this package. Return decisions from `roster_tick` as a
+  `Roster_Result` for `apply_roster` in the host.
   - `fofoca_ffi.odin` is the raw C binding, mirroring
     `fofoca/crates/fofoca-ffi/include/fofoca.h`. Its entry points keep the
     header's bare names (`open`, `recv`, `send`) via `@(link_name)`, which is
@@ -179,19 +128,15 @@ I/O. This separation is the backbone of the project — preserve it.
 run_tick :: proc(grid: Grid, marks: []Mark, tick, seed: uint, events: ^[dynamic]Event)
 ```
 
-`run_tick` mutates the grid in place and fully overwrites marks and events each
-call. For fresh highlighting while paused (after a load or edit),
-`preview_marks` runs a tick against a *scratch copy* of the grid, keeps the
-marks, and discards the scratch grid and events — same trick as orca-c's TUI.
-The host calls this only when `app.dirty` and not `playing`.
+When paused, call `preview_marks` only after a load or edit (`app.dirty`).
+Keep the preview marks and discard the scratch grid and events.
 
 ### Timing
 
-Four VM frames per beat: `frame_seconds = 60 / BPM / 4` (orca-c's rule,
-default 120 BPM). `frame_seconds` in `main.odin` is the single source of truth —
-M5 note scheduling must reuse it. The host accumulates elapsed time and advances
-whole ticks when crossing deadlines (capped by `MAX_TICKS_PER_FRAME`); it does
-not derive ticks from the wall clock.
+Use `frame_seconds` in `main.odin` for the four frames per beat (default
+120 BPM). Count note durations in VM frames. Accumulate elapsed time and
+advance whole ticks up to `MAX_TICKS_PER_FRAME`. Never derive the tick
+number from wall time.
 
 ### Conventions
 
@@ -202,8 +147,4 @@ not derive ticks from the wall clock.
 - Ruler `+` markers (every 8 cells) are a rendering overlay only — never
   written into the field.
 
-See [PLAN.md](PLAN.md) for the full architecture rationale, the orca-c reference
-diagram, and the milestone roadmap (M1–M5). All milestones are implemented: the
-VM's MIDI events are delivered over CoreMIDI (`src/midi.odin`, macOS-only), with
-the tick-driven note scheduler in `main.odin`. OSC (`=`) and UDP (`;`) events are
-still produced by the VM but not yet delivered.
+See [PLAN.md](PLAN.md) for the Orca-c architecture and milestone roadmap.

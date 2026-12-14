@@ -1,9 +1,5 @@
-// Network client for mallorca's host <-> server link (PLAN.md M6).
-// Line-delimited JSON over TCP; see docs/m6-network-protocol.md.
-//
-// M6 spike scope: dial, hello/welcome handshake, ping/pong round-trip. Later
-// milestones build player lifecycle, edits, snapshots, and transport on top of
-// the Net_Conn read/write primitives here.
+// Phoenix relay client. See docs/m6-network-protocol.md for the TCP
+// messages.
 package main
 
 import orca "core"
@@ -16,8 +12,8 @@ import "core:time"
 
 NET_DEFAULT_PORT :: 4001
 
-// A framed connection: the socket plus a buffer of bytes received but not yet
-// split into a line (recv can return partial lines or several at once).
+// TCP reads can split a line or contain several lines. Keep any trailing
+// bytes.
 Net_Conn :: struct {
 	sock: net.TCP_Socket,
 	rbuf: [dynamic]u8,
@@ -92,9 +88,7 @@ Welcome_Player :: struct {
 	name: string,
 }
 
-// Send hello (optionally requesting a specific room) and parse the welcome;
-// returns the room code and any players already present. Shared by the spike
-// and host modes.
+// Request a room and return its assigned code and current roster.
 @(private = "file")
 net_hello :: proc(
 	c: ^Net_Conn,
@@ -104,8 +98,7 @@ net_hello :: proc(
 	players: []Welcome_Player,
 	ok: bool,
 ) {
-	// Build via concatenation, not fmt: Odin's fmt treats '{' as a directive and
-	// would mangle the JSON braces.
+	// Odin formatting would interpret the JSON braces as directives.
 	hello := `{"t":"hello","v":1,"role":"host","name":"mallorca-host"}`
 	if room != "" {
 		hello = strings.concatenate(
@@ -140,9 +133,7 @@ net_hello :: proc(
 	return w.room, w.players, true
 }
 
-// run_net_spike proves the Odin <-> Phoenix link end to end: dial, hello ->
-// welcome, ping -> pong (with a round-trip time), then exit. Invoked with the
-// `--net-spike` flag instead of opening the window.
+// Measure one ping round trip after the handshake, then exit.
 run_net_spike :: proc() {
 	fmt.printfln("net-spike: dialing 127.0.0.1:%d ...", NET_DEFAULT_PORT)
 	c, ok := net_dial()
@@ -155,7 +146,6 @@ run_net_spike :: proc() {
 		os.exit(1)
 	}
 
-	// ping -> pong, timed locally
 	start := time.tick_now()
 	net_send_line(&c, `{"t":"ping","ts":1}`)
 	pline, pok := net_read_line(&c)
@@ -174,7 +164,7 @@ run_net_spike :: proc() {
 	fmt.println("net-spike: OK")
 }
 
-// Connection state for the host<->server link (drives the M9 indicator).
+// Relay connection status.
 Net_Status :: enum {
 	Disconnected,
 	Connecting,
@@ -191,9 +181,7 @@ Host_Sim :: struct {
 	tint:   int, // stable per-player color/order index (monotonic join order)
 }
 
-// Everything the host needs to run remote players: the connection, its room, a
-// VM per player, and the link status. Shared by the headless host loop and the
-// windowed app.
+// Relay state shared by the windowed and headless hosts.
 Host_State :: struct {
 	conn:      Net_Conn,
 	room:      string,
@@ -202,8 +190,7 @@ Host_State :: struct {
 	next_tint: int, // hands out a stable color/order index per joining player
 }
 
-// One flat message struct covering player_join / player_leave / edit / paste
-// (json.unmarshal ignores absent fields).
+// Absent JSON fields retain their zero values.
 @(private = "file")
 Host_Msg :: struct {
 	t:     string,
@@ -279,9 +266,8 @@ host_free_sim :: proc(sim: ^Host_Sim) {
 	free(sim)
 }
 
-// Dial the server and attach as the host of `want_room` (server-assigned if
-// empty): performs the blocking hello/welcome, seeds a grid for players already
-// present, and switches the socket to non-blocking for per-frame polling.
+// Block for the handshake and initialize existing players. On success the
+// socket is ready for nonblocking polling.
 host_connect :: proc(want_room := "") -> (st: Host_State, ok: bool) {
 	st.status = .Connecting
 	c, dok := net_dial()
@@ -356,8 +342,8 @@ host_apply :: proc(st: ^Host_State, m: Host_Msg) {
 	}
 }
 
-// Drain and apply any pending messages (non-blocking). Returns false and flips
-// to Disconnected if the peer went away; the caller should stop hosting.
+// Apply queued messages without waiting. Stop hosting on disconnect
+// (false).
 host_poll :: proc(st: ^Host_State) -> (alive: bool) {
 	if st.status != .Connected {
 		return false
@@ -398,8 +384,7 @@ host_tick :: proc(
 	}
 }
 
-// Stream the host's own grid to the room (reserved pid "host"), so it shows on
-// the admin dashboard alongside the remote players.
+// The reserved ID "host" identifies the native grid to viewers.
 host_send_own :: proc(st: ^Host_State, grid: orca.Grid, tick: uint) {
 	if st.status == .Connected {
 		host_send_snapshot(&st.conn, "host", grid, tick)
@@ -417,8 +402,7 @@ host_shutdown :: proc(st: ^Host_State) {
 	st.status = .Disconnected
 }
 
-// run_net_host runs the host headlessly (no window): connect, then poll + tick
-// on the VM clock forever, sounding via MIDI. `--net-host --headless`.
+// Drive the relay clock and MIDI without a window.
 run_net_host :: proc(debug := false, want_room := "") {
 	fmt.printfln("net-host: dialing 127.0.0.1:%d ...", NET_DEFAULT_PORT)
 	st, ok := host_connect(want_room)

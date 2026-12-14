@@ -1,20 +1,12 @@
-// The mesh worker thread: the only caller of the fofoca FFI once
-// the pipe is open.
+// The worker owns the open pipe. Rust’s runtime.block_on parks the caller
+// until Tokio replies. Keeping these waits off the render thread protects
+// frame and MIDI timing.
 //
-// Every FFI entry point wraps its work in `runtime.block_on` on the Rust side
-// (crates/fofoca-ffi/src/pipe.rs), so whichever thread calls it
-// parks until the tokio event loop replies. Owning a tokio runtime does not
-// make the calls asynchronous *to the caller*. Left on the render thread that
-// shows up as frame jitter, and midi.odin stamps CoreMIDI packets with "now"
-// rather than scheduling ahead — so a stalled frame is an audible one.
+// Pipe::recv borrows the pipe mutably. A concurrent send or roster read
+// through the same handle would violate that borrow.
 //
-// Only bytes, scalars, and JSON strings cross the thread boundary. Peer_Sim,
-// orca.Grid, and State.sims stay on the render thread, which is why
-// apply and all of the draw code need no locking at all.
-//
-// One worker, not several: Pipe::recv takes `&mut self` while send/peers_json/
-// peer_count take `&self` (pipe.rs), so driving recv and send from two threads
-// through the same handle would alias `&mut` with `&`.
+// Only bytes, scalars and JSON strings cross threads. The render thread
+// owns grids and peer state.
 #+build darwin
 package p2p
 
@@ -24,26 +16,19 @@ import "core:sync"
 import "core:thread"
 import "core:time"
 
-// How long the worker parks in recv before looping round to service the
-// outbox. One 60Hz frame: long enough not to spin, short enough that a queued
-// send is never delayed more than a frame, and it bounds how long
-// worker_stop waits for the loop to notice it should exit.
+// Wait about one 60 Hz frame between outbox and shutdown checks when the
+// inbox is idle.
 RECV_TIMEOUT_MS :: 16
 
-// The cadence roster_tick used to poll at when it called the FFI inline,
-// preserved so join/leave reporting and the 15s alone-hint keep their timing.
+// Roster publication interval for presence and the alone timer.
 ROSTER_PERIOD :: time.Second
 
-// Queue ceilings. Hitting either means one side can't keep up with the other;
-// drop rather than grow without bound, and count drops so it stays diagnosable.
-// Snapshots are full-state and idempotent, so a dropped one is superseded by
-// the next. A dropped frame mid-line corrupts one JSON line, which apply
-// discards on unmarshal failure and which self-heals at the next newline.
+// Bound both queues and count drops. A lost fragment can invalidate a line,
+// but the next complete snapshot replaces all state.
 INBOX_CAP :: 1024
 OUTBOX_CAP :: 1024
 
-// Frame receive buffer. A frame larger than the buffer is an error from the
-// FFI, not a truncation.
+// The FFI rejects oversized frames without truncating them.
 RECV_BUF :: 65536
 
 // One inbound frame, owned by the render thread once drained.
@@ -68,9 +53,7 @@ Request :: union {
 	Merge_Req,
 }
 
-// The worker's view of the room, republished once per ROSTER_PERIOD.
-// `generation` is what lets the render thread reconcile exactly once per fresh
-// read, the way the old inline 1Hz poll did.
+// Each publication advances generation, even if membership is unchanged.
 Roster_Snapshot :: struct {
 	generation: u64,
 	peer_count: int,
@@ -109,8 +92,7 @@ request_destroy :: proc(r: Request) {
 	}
 }
 
-// Spawn the worker. Called from open, so none of this exists in a
-// single-player session.
+// Start once per open pipe.
 worker_start :: proc(pipe: ^Pipe) -> ^Worker {
 	w := new(Worker)
 	w.pipe = pipe
@@ -118,11 +100,8 @@ worker_start :: proc(pipe: ^Pipe) -> ^Worker {
 	w.inbox = make([dynamic]Inbound, 0, 32)
 	w.outbox = make([dynamic]Request, 0, 32)
 
-	// init_context is deliberately left unset. core:thread then hands the
-	// thread the same context main() has — so context.allocator is one and the
-	// same allocator on both sides and memory allocated here can be freed
-	// there — while still giving it its own temp allocator, which core:thread
-	// tears down when the thread dies.
+	// Leave init_context unset to share the heap allocator across threads.
+	// Each thread still gets its own temporary arena.
 	t := thread.create(worker_proc)
 	t.data = w
 	w.thread = t
@@ -130,8 +109,8 @@ worker_start :: proc(pipe: ^Pipe) -> ^Worker {
 	return w
 }
 
-// Stop the worker and free everything it owns. The loop tests `running` once
-// per iteration, so this blocks for at most one RECV_TIMEOUT_MS.
+// Wait for the current iteration to finish before reclaiming worker
+// storage.
 worker_stop :: proc(w: ^Worker) {
 	if w == nil {
 		return
@@ -157,8 +136,8 @@ worker_stop :: proc(w: ^Worker) {
 	free(w)
 }
 
-// Hand a request to the worker, transferring ownership of its payload. Returns
-// false (having destroyed the request) when the queue is full.
+// Consumes the request even on failure. A full queue destroys it and
+// returns false.
 worker_enqueue :: proc(w: ^Worker, req: Request) -> bool {
 	sync.mutex_lock(&w.out_mu)
 	defer sync.mutex_unlock(&w.out_mu)
@@ -171,9 +150,8 @@ worker_enqueue :: proc(w: ^Worker, req: Request) -> bool {
 	return true
 }
 
-// Swap the inbox into `dst`. The caller then owns every frame and must
-// inbound_destroy them. Holding the lock for one slice exchange keeps the
-// worker from ever stalling behind apply.
+// Swap the inbox into `dst` under the lock. The caller must release each
+// frame with inbound_destroy.
 worker_drain_inbox :: proc(w: ^Worker, dst: ^[dynamic]Inbound) {
 	clear(dst)
 	sync.mutex_lock(&w.in_mu)
@@ -190,8 +168,7 @@ worker_take_roster :: proc(w: ^Worker, last_gen: u64) -> (snap: Roster_Snapshot,
 		return {}, false
 	}
 	snap = w.roster
-	// Ownership moves to the caller; clear the slot so the next publish
-	// doesn't free strings the render thread is still reading.
+	// Detach the strings before the next publication can free them.
 	w.roster.peers_json = ""
 	w.roster.state_json = ""
 	return snap, true
@@ -217,8 +194,7 @@ worker_drops :: proc(w: ^Worker) -> (inbox: u64, outbox: u64) {
 	return
 }
 
-// last_error lives in a thread_local slot on the Rust side, so a failure
-// here is invisible to the render thread unless the worker captures it itself.
+// Capture the error on the thread that made the failing call.
 @(private = "file")
 worker_fail :: proc(w: ^Worker) {
 	msg := last_error_string(context.allocator)
@@ -249,8 +225,7 @@ worker_proc :: proc(t: ^thread.Thread) {
 	pending := make([dynamic]Request, 0, 32)
 	defer delete(pending)
 
-	// Poll the roster on the first iteration so the render thread has
-	// something to reconcile without waiting out a full period.
+	// Publish immediately on startup.
 	last_roster := time.tick_now()
 	due := true
 
@@ -261,8 +236,7 @@ worker_proc :: proc(t: ^thread.Thread) {
 			due = false
 			last_roster = time.tick_now()
 			count := int(peer_count(w.pipe))
-			// Heap, not temp: the render thread reads these long after this
-			// iteration has reset our temp arena.
+			// The published strings must survive the next arena reset.
 			peers := peers_json_string(w.pipe, context.allocator)
 			state := state_json_string(w.pipe, context.allocator)
 			worker_publish_roster(w, count, peers, state)
@@ -327,8 +301,8 @@ worker_push_frame :: proc(w: ^Worker, frame: ^Frame, buf: []u8) {
 	append(&w.inbox, Inbound{nick = nick, eof = frame.eof != 0, bytes = bytes})
 }
 
-// The nickname a frame arrived from/for: NUL-terminated within the fixed
-// 64-byte field. Borrows from `frame`; clone before it outlives the call.
+// Borrow the NUL-terminated nickname from the frame’s 64-byte field. Clone
+// it to keep it beyond the frame lifetime.
 frame_nick :: proc(frame: ^Frame) -> string {
 	n := 0
 	for n < len(frame.nick) && frame.nick[n] != 0 {

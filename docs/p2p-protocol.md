@@ -1,55 +1,41 @@
 # P2P room protocol
 
-Wire protocol for mallorca's serverless p2p rooms, built on
-[fofoca](https://github.com/fofoca-network/fofoca) (an iroh-based gossip
-mesh, cloned into `fofoca/` by `just setup`). Replaces the Phoenix host↔server
-link described in [m6-network-protocol.md](m6-network-protocol.md) (superseded,
-kept for historical context). See `src/p2p/` for the state machine that
-implements this document, and `src/p2p/fofoca_ffi.odin` for the raw C binding.
-[ffi-cost.md](ffi-cost.md) measures what the mesh costs in binary size, CPU and
-RAM — including a ~5 s render-thread stall on join that this document's cadence
-rules do not account for.
+Native peers exchange snapshots over the [fofoca](https://github.com/fofoca-network/fofoca)
+mesh. Browser sessions use the separate [Phoenix relay](m6-network-protocol.md).
+
+See `src/p2p/` for the room state machine and `fofoca_ffi.odin` for the C binding.
 
 ## 1. Model
 
-Every peer is authoritative for its own grid only and broadcasts its full,
-evaluated grid as a `snapshot`. Remote peers are display replicas — they are
-never ticked locally, only redrawn from the latest snapshot received. This
-avoids edit-replay convergence problems (`run_tick` mutates operator state and
-mixes the tick into randomness, so two independently-ticking replicas of the
-same edits diverge) at the cost of ~1.5 KB/snapshot at up to 8 msg/s per peer,
-which is trivial for a handful of grids.
+Each peer runs its own grid and broadcasts the evaluated result. Other
+peers display the latest snapshot without ticking it. No peer hosts the room.
 
-There is no server, no room code issued by anything but the mesh itself, and
-no host: every peer in a room is a symmetric participant.
+Replaying edits would let replicas diverge. Operators mutate cells and
+random results depend on the tick number.
 
 ## 2. Transport
 
-Messages ride mesh frames (`send`/`recv` in `src/p2p/fofoca_ffi.odin`), each
-frame a chunk of a byte stream to or from one peer, identified by mesh nickname —
-not a message boundary. Framing is newline-delimited JSON: each logical
-message is one JSON object followed by `\n`; a receiver accumulates bytes
-per-sender-nick and splits complete lines off the front of that buffer as they
-arrive (`poll` in `src/p2p/p2p.odin`). A frame carrying your own nickname (the
-mesh's self-echo on a broadcast) is dropped unprocessed.
+A message is one JSON object followed by `\n`. A mesh frame may carry
+part of a line or several lines.
+
+The worker receives frames. The render thread ignores self-echoes, buffers
+bytes by sender nickname and applies complete lines in order.
 
 ## 3. Message catalog
 
-There is exactly one message type.
+The receiver accepts `t: "snapshot"` and ignores unknown fields and types.
+The frame identifies the sender.
 
-| `t` | Fields | Meaning |
-| --- | --- | --- |
-| `snapshot` | `w`, `h`, `grid`, `tick`, `ink?` | The sender's evaluated grid. `grid` is a single row-major string of length `w*h`, `.` for empty — the same encoding M6 used (§2 there), reused verbatim. Optional `ink` is a sparse array of `{x,y,s}` for every cell the sender has user-edited (`s` is that peer's monotonic edit generation, `s > 0`). Glyphs stay in `grid`; `ink` only carries authorship time for jam last-write-wins. |
-
-Any other `t` is dropped without error (forward-compatible with future message
-types, e.g. cursor sharing). Unknown fields (including a missing `ink`) are
-ignored. There is no envelope beyond `t` — no sender id field, because the mesh
-frame itself already carries the sender's nickname.
+| Field | Meaning |
+| --- | --- |
+| `w`, `h` | Grid width and height |
+| `grid` | Row-major string of `w*h` glyphs with `.` for empty cells |
+| `tick` | Sender's simulation tick |
+| `ink` (optional) | Sparse list of `{x,y,s}` entries for user edits. Each `s` is a positive sequence number local to the sender. |
 
 ### Jam canvas (last-write-wins)
 
-Each peer still ticks only its own grid. The host view composites local + remote
-grids per cell:
+The renderer chooses a glyph and color for each cell.
 
 1. Among local and every remote, the entry with the highest ink `s` wins —
    including when that glyph is `.` (a clear beats an older remote glyph).
@@ -58,35 +44,28 @@ grids per cell:
 3. If every `s` is 0 (no user claim on that cell): legacy behavior — local
    glyph if non-empty, else remotes in join order on empty local cells.
 
-Remote glyphs are never copied into the local VM; LWW is display-only so MIDI
-authority stays per-peer.
+Composition affects only the display. Each player's MIDI follows their own grid.
 
-Cadence: while playing, at most one snapshot per tick (~8/s at 120 BPM ÷ 4
-frames/beat), broadcast to every peer. While paused, one snapshot per applied
-edit. Broadcasts are skipped entirely when the room has no other peers
-(`mesh_peer_count() == 0`).
+### Snapshot frequency
 
-## 4. Presence: roster polling, not join/leave messages
+With peers present, broadcast at most once per tick during playback
+(eight times per second at 120 BPM) and after edits while paused.
+An example grid costs about 1.5 KB per snapshot before additional ink.
 
-There are no `player_join`/`player_leave` messages. Once per second,
-`roster_tick` calls `peers_json` (the agent-gossip roster document
-`{"peers":[{"nickname":…},…],"count":N}`) and diffs the nicknames against
-the peers already tracked:
+## 4. Presence
 
-- **New nickname** → create a sim for it (grid sized to match ours; draw
-  color = hash(nickname) into the peer palette; a separate join-order id is
-  used only for `` ` `` view cycling) and send it one **directed** snapshot of
-  our own grid — a backfill, because mesh frames aren't retained and a peer
-  that joined mid-session has seen nothing yet. A transient status line
-  announces the join.
-- **Nickname no longer present** → free its sim and drop its partial-line
-  receive buffer. A transient status line announces the leave.
-- **Roster JSON unreadable while `mesh_peer_count > 0`** → skip join/leave
-  reconciliation that tick (keep existing sims). Avoids a grow-during-read
-  empty parse wiping every remote.
-- **Own nickname present in the roster** → warned once (nickname collision
-  with another peer in the same room); this is cosmetic only, mesh routing is
-  by its own peer identity, not the display nickname.
+Once per second the worker publishes a roster. `roster_tick` compares
+nicknames with the previous roster once per new generation.
+
+- **Join.** Allocate a display grid and assign a view ID in join order.
+  Send the newcomer a directed snapshot because the mesh retains no history.
+- **Leave.** Free the grid and partial receive buffer.
+- **Unreadable roster with a positive peer count.** Keep existing peers.
+  The roster may have grown during the read.
+- **Own nickname in roster.** Warn once about a collision. The mesh routes
+  by peer identity, but the application groups incoming bytes by nickname.
+
+The status line announces joins and departures.
 
 A peer joining in `--join-room` mode with zero peers for 15 consecutive
 seconds gets a one-shot hint that the room id may be wrong.
@@ -103,28 +82,16 @@ Local UI state only, never sent on the wire, driven by `mesh_peer_count()`:
 
 ## 6. Shared transport state (bpm/playing)
 
-`state_merge`/`state_json` expose a per-room RFC 7386 JSON document,
-CRDT-merged across peers (see fofoca's `mesh-state` extension).
-`share_transport(st, bpm, playing)` marshals `{bpm, playing}` and merges it
-into that doc; `toggle_play` and `adjust_bpm` (`main.odin`) call it whenever
-the local player changes tempo or play/pause, so every transport change gets
-pushed, not just the value at some poll interval.
+Peers share `bpm` and `playing` through fofoca's replicated JSON document.
+The last merge for each key wins.
 
-Adoption happens once per second, folded into `roster_tick`: it reads the
-merged doc back with `state_json` and applies a field only when it
-differs from **both** the app's current local value and `p2p.State`'s
-`last_synced_bpm`/`last_synced_playing`. That second check is a feedback
-guard — without it, a peer's own merge would round-trip back through the CRDT
-doc on the next poll and get misread as a remote change, self-triggering a
-`"bpm synced to N"` / `"playing (synced)"` status message for a value that
-peer already set itself. `last_synced_*` is updated on both the push side
-(`share_transport`) and the adopt side, so either one "claims" a value and
-the other's poll treats it as already known.
+- **Local change.** `share_transport` sends an RFC 7386 merge immediately.
+- **Roster update.** Adopt a field only if it differs from both the local
+  value and the last value sent or adopted. A remote pause releases
+  sustained notes.
 
-There is no leader election: whichever peer's merge lands last in the CRDT
-doc wins, same as any other key in a last-write-wins RFC 7386 merge. Adopting
-a `playing` transition to `false` also flushes locally sustained MIDI notes
-(`flush_notes`), matching what a local pause does.
+Tracking `last_synced_*` on both paths prevents a peer from announcing
+its own update as a remote change.
 
 ## 7. CLI flag grammar
 
@@ -136,31 +103,22 @@ mallorca [file] [--create-room | --join-room=<HASH>] [--room-name=<NAME>]
 
 - `--create-room` / `--join-room=<HASH>` are mutually exclusive; every other
   room flag requires one of them to be present.
-- The room hash is a bare base58 string (the mesh id itself — no URI wrapping).
-- `mesh_open` (and therefore the room) must succeed **before** the window
-  opens: on success the room hash prints to stdout (its own line, so it's
-  easy to copy) along with a ready-to-paste `--join-room=` hint; on failure
-  `mallorca` prints `mesh_last_error()` to stderr and exits — no window is ever
-  created.
+- The room opens before the window. Success prints the hash and join hint
+  to stdout. Failure prints the mesh error to stderr and exits.
+- Pass the bare base58 hash to `--join-room`.
 - Default `--nick` is `$USER-<4 lowercase hex>`.
-- Rooms default to public/discoverable (`is_public=1`, `mdns=1`, `dht=1`,
-  `relay=1`); `--private`, `--no-mdns`, `--no-dht`, `--no-relay` each flip one
-  off. `--max-peers=N` caps HyParView neighbors / PeerInfo dials (default
-  **64** when omitted or `0` — not unlimited). A mistaken small value (e.g.
-  `--max-peers=2`) yields a 3-participant room.
-- The old `--net-host`, `--net-spike`, `--headless`, and `--room=` flags are
-  removed and hard-error with a hint to use `--create-room` / `--join-room`.
+- Rooms are public by default. Use `--private` to disable public discovery.
+- Disable individual services with `--no-mdns`, `--no-dht` or `--no-relay`.
+- `--max-peers=N` limits HyParView neighbors and PeerInfo dials.
+  Omitting the flag or passing zero selects the default of 64.
+- Use relay flags such as `--net-host` in a separate session.
 
 ## 8. Edge cases
 
-- **Join to a dead or mistyped room id:** `mesh_open` succeeds with 0 peers —
-  indistinguishable at the mesh layer from "room exists, nobody's here yet."
-  See the 15-second alone hint in §4.
-- **Recv overflow:** frames are drained every frame at a 0 ms timeout;
-  snapshots are idempotent full-grid state, so a dropped/overflowed frame
-  self-heals on the next one.
-- **Partial receive buffer from a peer that vanished mid-frame:** cleared when
-  the roster poll drops that nickname (§4), not on a timeout — so a genuinely
-  slow but still-present peer's partial buffer is never discarded early.
+- **Mistyped hash.** An empty room and an unknown room look identical
+  to the mesh. See the join hint in section 4.
+- **Dropped frames.** A lost fragment can invalidate a JSON line. The next
+  complete snapshot restores the grid.
+- **Slow sender.** Partial lines survive until the sender leaves the roster.
 - **Grid resize mid-session:** every snapshot carries `w`/`h`; a receiver
   reallocates the peer's sim grid on a dimension change.

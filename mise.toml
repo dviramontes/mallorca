@@ -1,8 +1,5 @@
-# Rust is deliberately omitted: fofoca/rust-toolchain.toml is the single source
-# of truth for the toolchain (channel 1.95.0), and CI reads that file. A mise
-# `rust` entry exports RUSTUP_TOOLCHAIN, which overrides the nested pin and makes
-# local builds diverge from CI. rustup installs the pinned version on the first
-# cargo invocation inside fofoca/ (see AGENTS.md).
+# Leave Rust to rustup. A mise Rust entry exports RUSTUP_TOOLCHAIN,
+# overriding the fofoca/rust-toolchain.toml pin used by CI.
 [tools]
 odin = "dev-2026-12"
 just = "latest"

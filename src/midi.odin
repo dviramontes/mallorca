@@ -1,9 +1,4 @@
-// CoreMIDI output for mallorca (M5). macOS-only, like the rest of the host.
-//
-// We always publish a virtual source named "mallorca" that any app can
-// subscribe to, and additionally send to the first hardware destination if
-// one is present. The note scheduler lives in main.odin; this file only
-// owns the CoreMIDI handles and the raw byte sends.
+// CoreMIDI handles and byte delivery. The host schedules note releases.
 #+build darwin
 package main
 
@@ -24,11 +19,9 @@ OSStatus :: i32
 
 MIDINotifyProc :: #type proc "c" (message: rawptr, refCon: rawptr)
 
-// CoreMIDI declares these under `#pragma pack(push, 4)`, so `packet` sits at
-// offset 4, not the natural-alignment offset 8. #packed reproduces that exact
-// layout (timeStamp@4, length@12, data@14 within the list) — without it,
-// CoreMIDI reads `length` from the wrong offset and forwards garbage. We only
-// ever send one short packet.
+// CoreMIDI packs the packet list on four-byte boundaries. For one short
+// packet, timeStamp, length and data start at offsets 4, 12 and 14. Natural
+// alignment would shift the length field.
 MIDIPacket :: struct #packed {
 	timeStamp: MIDITimeStamp,
 	length:    u16,
@@ -52,9 +45,8 @@ foreign midi {
 	MIDIClientDispose :: proc(client: MIDIClientRef) -> OSStatus ---
 }
 
-// CoreMIDI timestamps are mach host-time ticks. Stamping packets with the
-// real current time (not 0) is what lets timing-sensitive receivers like
-// GarageBand/Logic actually play the events.
+// GarageBand and Logic need a current Mach host timestamp to play the
+// packet reliably.
 @(default_calling_convention = "c")
 foreign system_lib {
 	mach_absolute_time :: proc() -> u64 ---

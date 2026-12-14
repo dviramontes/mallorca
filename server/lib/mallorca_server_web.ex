@@ -1,20 +1,12 @@
 defmodule MallorcaServerWeb do
   @moduledoc """
-  The entrypoint for defining your web interface, such
-  as controllers, components, channels, and so on.
-
-  This can be used in your application as:
+  Shared imports and aliases for the web interface.
 
       use MallorcaServerWeb, :controller
       use MallorcaServerWeb, :html
 
-  The definitions below will be executed for every controller,
-  component, etc, so keep them short and clean, focused
-  on imports, uses and aliases.
-
-  Do NOT define functions inside the quoted expressions
-  below. Instead, define additional modules and import
-  those modules here.
+  Each caller expands the quoted expressions. Keep them limited to `use`,
+  `import` and `alias`. Define helpers in separate modules and import them here.
   """
 
   def static_paths, do: ~w(assets fonts images favicon.ico robots.txt)

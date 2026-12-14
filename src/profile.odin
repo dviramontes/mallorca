@@ -1,13 +1,7 @@
-// Optional timing instrumentation, compiled in only with
-// -define:MALLORCA_PROFILE=true. Off by default, and everything below —
-// including the call sites in main.odin — sits inside `when MALLORCA_PROFILE`,
-// so a normal build is byte-identical to one from before this file existed.
+// Optional frame timing for -define:MALLORCA_PROFILE=true builds.
 //
-// It exists because the mesh FFI's runtime cost lands on the render thread:
-// p2p_poll and p2p_roster_tick run inline in the frame loop, and midi.odin
-// stamps CoreMIDI packets with "now" rather than scheduling ahead, so frame
-// jitter is MIDI jitter. Aggregate %cpu can't see that; a frame-time tail can.
-// See docs/ffi-cost.md.
+// The host timestamps MIDI at dispatch. Long frames can delay notes even
+// when average CPU usage is low. See docs/ffi-cost.md.
 package main
 
 import "base:intrinsics"
@@ -21,10 +15,8 @@ MALLORCA_PROFILE :: #config(MALLORCA_PROFILE, false)
 
 when MALLORCA_PROFILE {
 
-	// Histogram over microseconds with 4 sub-buckets per octave, i.e. ~19%
-	// worst-case error on a reported percentile. Plain log2 buckets would be
-	// a factor of 2 out, which is too coarse to tell an 8.3 ms frame (120 Hz)
-	// from a 16.7 ms one (60 Hz).
+	// Four buckets per octave distinguish 60 Hz and 120 Hz frames with about
+	// 19% worst-case percentile error.
 	PROF_OCTAVES :: 32 // up to ~2^32 µs ≈ 71 minutes
 	PROF_BUCKETS :: PROF_OCTAVES * 4
 
@@ -35,13 +27,11 @@ when MALLORCA_PROFILE {
 		buckets:  [PROF_BUCKETS]u64,
 	}
 
-	// The three spans on the render thread. prof_frame is the whole loop body
-	// including present(); the other two are the mesh calls inside it.
+	// Frame time includes present() and the mesh spans below.
 	prof_frame: Prof_Hist
 	prof_poll: Prof_Hist
 	prof_roster: Prof_Hist
-	// p2p_send_own -> fofoca_send, called from update_sim once per tick. Also a
-	// blocking round trip into the tokio runtime, so it belongs in the tail.
+	// Time snapshot preparation and enqueueing on the render thread.
 	prof_send: Prof_Hist
 
 	// One-shot startup spans (microseconds).
@@ -50,20 +40,15 @@ when MALLORCA_PROFILE {
 
 	prof_boot: time.Tick // set first thing in main
 
-	// --profile-run=<seconds>: start playing immediately, run for this long,
-	// dump, and quit through the normal defer chain. Without it a CPU sample
-	// would need a human to press Space and a kill(1) to stop, and "playing"
-	// scenarios would not be reproducible.
+	// --profile-run=<seconds> starts playback, samples for a fixed interval,
+	// reports results and exits normally.
 	prof_run_seconds: f64
 	prof_run_start: time.Tick
 
-	// --profile-no-play: run the fixed window without starting the clock, so a
-	// paused scenario can be compared against a playing one.
+	// --profile-no-play keeps the clock paused during sampling.
 	prof_no_play: bool
 
-	// Clock helpers, so main.odin's call sites never have to name a `time`
-	// type and therefore never need the import — keeping the non-profile
-	// build textually identical to before.
+	// Keep timing types local to this file.
 	prof_now :: proc "contextless" () -> time.Tick {
 		return time.tick_now()
 	}
@@ -102,10 +87,8 @@ when MALLORCA_PROFILE {
 		return ((4 + sub + 1) << (oct - 2)) - 1
 	}
 
-	// The first frames after the window appears are dominated by font baking
-	// and the window server settling — half-second outliers that show up
-	// identically in the no-mesh build and would otherwise own every `max`
-	// column. Skip them so the tail actually reflects steady state.
+	// Skip startup frames so font baking and window setup do not dominate the
+	// steady-state maximum.
 	PROF_WARMUP_SECONDS :: 2.0
 
 	prof_warm :: proc "contextless" () -> bool {
@@ -178,9 +161,8 @@ when MALLORCA_PROFILE {
 		)
 	}
 
-	// Returns true if the arg was a profiling flag and has been consumed, so
-	// the caller can skip it. A malformed value exits rather than falling
-	// through to be misread as a filename.
+	// Return true for a consumed profiling flag. Reject malformed values
+	// before the file parser sees them.
 	prof_parse_arg :: proc(arg: string) -> bool {
 		if arg == "--profile-no-play" {
 			prof_no_play = true

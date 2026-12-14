@@ -1,13 +1,9 @@
 defmodule MallorcaServer.HostConn do
   @moduledoc """
-  One native-host TCP connection, as a GenServer that owns the socket in active
-  mode so it can both *receive* the host's messages and *be sent to* (e.g. when
-  a player joins). Newline-delimited JSON wire protocol; see
-  `docs/m6-network-protocol.md`.
+  Owns one native host socket and routes newline-delimited JSON messages.
+  See `docs/m6-network-protocol.md`.
 
-  M6 scope: `hello` -> `welcome`, `ping` -> `pong`, and outbound
-  `player_join`/`player_leave` (pushed by `RoomServer`). Later milestones add
-  edits, snapshots, and transport.
+  Active mode lets the process receive room notifications between TCP reads.
   """
   use GenServer, restart: :temporary
   require Logger
@@ -79,8 +75,6 @@ defmodule MallorcaServer.HostConn do
   end
 
   defp on_hello(state, msg) do
-    # A host may still request a specific room (tests do), but the native client
-    # sends no room — it lands in the single fixed demo room.
     room = Map.get(msg, "room") || Rooms.demo_code()
     %{players: players, bpm: bpm, playing: playing} = Rooms.attach_host(room, self())
 

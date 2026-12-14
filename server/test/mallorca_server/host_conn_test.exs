@@ -1,5 +1,5 @@
 defmodule MallorcaServer.HostConnTest do
-  @moduledoc "Exercises the real TCP path: a fake host connects and is notified of players."
+  @moduledoc "Checks player notifications over a real TCP connection."
   use ExUnit.Case, async: false
 
   alias MallorcaServer.Rooms
@@ -15,12 +15,10 @@ defmodule MallorcaServer.HostConnTest do
     send_line(sock, %{t: "hello", v: 1, role: "host", room: code})
     assert %{"t" => "welcome", "room" => ^code, "players" => []} = recv_msg(sock)
 
-    # a browser player joins -> host should receive player_join
     player = spawn(fn -> Process.sleep(:infinity) end)
     %{pid: id, name: name} = Rooms.join(code, player)
     assert %{"t" => "player_join", "pid" => ^id, "name" => ^name} = recv_msg(sock)
 
-    # player leaves -> host should receive player_leave
     Process.exit(player, :kill)
     assert %{"t" => "player_leave", "pid" => ^id} = recv_msg(sock)
 
@@ -43,11 +41,10 @@ defmodule MallorcaServer.HostConnTest do
   test "welcome lists players already in the room, keyed by pid" do
     code = Rooms.gen_code()
 
-    # a player joins before any host attaches
+    # The welcome roster must include players who arrived before the host.
     player = spawn(fn -> Process.sleep(:infinity) end)
     %{pid: id, name: name} = Rooms.join(code, player)
 
-    # the host connects to that specific room
     {:ok, sock} =
       :gen_tcp.connect(~c"127.0.0.1", @port, [:binary, packet: :line, active: false], 1000)
 

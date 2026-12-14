@@ -8,12 +8,10 @@ default:
 # pinned karl2d revision (update deliberately)
 karl2d_rev := "a1114e8210a6c7c39c99b28339671d7a85073162"
 
-# the fofoca cargo workspace (p2p rooms, see docs/p2p-protocol.md). Its own repo
-# since the extraction; cloned into fofoca/ by `just setup`, same as karl2d.
+# Rust workspace for the mesh FFI
 fofoca_repo := "https://github.com/fofoca-network/fofoca"
 
-# pinned fofoca revision. Bump this after pushing a change to the fofoca repo —
-# the dev loop is: edit in fofoca/, `just check` here, push there, bump here.
+# Pin a published commit from the fofoca repository.
 fofoca_rev := "53df47bf4f4a55ddff476faec7e496339006cfce"
 
 fofoca_manifest := "fofoca/Cargo.toml"
@@ -29,26 +27,22 @@ setup:
     git -C fofoca fetch --quiet origin
     git -C fofoca checkout --detach --quiet {{fofoca_rev}}
 
-# no audio playback needed (MIDI in M5 uses CoreMIDI); the CoreAudio
-# backend also accrues memory in AudioToolbox internals while idle
+# MIDI uses CoreMIDI directly. The unused CoreAudio backend retains
+# AudioToolbox allocations while idle.
 defines := "-define:KARL2D_AUDIO_BACKEND=nil"
 
-# odin 2026-07a stamps LC_BUILD_VERSION minos 28.0 (one past the installed SDK)
-# instead of the 11.0.0 its own -help documents as the default. LaunchServices
-# then rejects the .app as too new for this Mac — error -10825, a prohibitory
-# badge over the icon — so pin it to the LSMinimumSystemVersion in Info.plist.
+# Match LSMinimumSystemVersion in Info.plist. Odin 2026-07a defaulted to
+# minos 28.0, which caused LaunchServices error -10825 on older systems.
 min_os := "-minimum-os-version:11.0.0"
 
-# build the fofoca FFI staticlib and copy it to the path src links against.
-# Every build recipe depends on this one but none depend on `setup`, so clone
-# on demand rather than failing with a bare "no such manifest".
+# build the fofoca static library for the Odin linker
 fofoca:
     @test -d fofoca || just setup
     cargo build --release -p fofoca-ffi --manifest-path {{fofoca_manifest}}
     mkdir -p fofoca/lib
     cp fofoca/target/release/libfofoca_ffi.a fofoca/lib/
 
-# type-check all packages without building
+# type-check the host, core and mesh packages
 check: fofoca
     odin check src {{defines}}
     odin check src/core -no-entry-point
@@ -61,14 +55,13 @@ icon:
     swift assets/icon/render_icon.swift assets/icon/mallorca.iconset
     iconutil -c icns assets/icon/mallorca.iconset -o assets/mallorca.icns
 
-# format application and core Odin sources
+# format all Odin packages
 fmt:
     for f in src/*.odin src/core/*.odin src/p2p/*.odin; do [ -f "$f" ] && odinfmt -w "$f"; done
 
-# the launch recipes run the executable *inside* the bundle rather than the bare
-# bin/mallorca: CFBundle resolves the app from the executable path, so AppKit
-# picks up the island icon and the "Mallorca" name from Info.plist. Exec'ing it
-# directly (not `open`) keeps stdout, argv and cwd, so relative .orca paths work.
+# AppKit reads the name and icon from the enclosing bundle.
+# Launching its executable directly preserves stdout, arguments and relative
+# paths.
 app_exe := "bin/Mallorca.app/Contents/MacOS/mallorca"
 
 # debug build & run; pass an .orca file to load, and extra flags (see docs/p2p-protocol.md)
@@ -79,8 +72,7 @@ run file="" *flags="": build
 create-room file="" room_name="": build
     {{app_exe}} "{{file}}" --create-room {{ if room_name != "" { "--room-name=" + room_name } else { "" } }}
 
-# run as the network host (relay transport); needs `just server` running.
-# `just host` gets a server-assigned room; `just host CODE` joins a specific one.
+# host the browser demo after starting the Phoenix relay
 host room="" *flags="": build
     {{app_exe}} --net-host --room={{room}} {{flags}}
 
@@ -103,15 +95,12 @@ bundle: fofoca && app-bundle app-sign
     mkdir -p bin
     odin build src -o:speed {{defines}} {{min_os}} -out:bin/mallorca
 
-# bind Info.plist and seal the resources. Without it the bundle carries only the
-# linker's ad-hoc signature, which predates the plist and the icon.
+# The linker signs before the plist and icon exist. Sign again to seal them.
 [private]
 app-sign:
     codesign --force --sign - bin/Mallorca.app
 
-# wrap whatever bin/mallorca currently is (debug or optimized) in bin/Mallorca.app.
-# A post-dependency of every recipe that builds a runnable binary; the .app is the
-# only thing macOS reads an icon from, so the dev loop needs it too.
+# package the current debug or optimized executable
 [private]
 app-bundle:
     rm -rf bin/Mallorca.app
@@ -150,7 +139,7 @@ profile: fofoca
 measure phase="all": fofoca
     ./scripts/measure-ffi-cost.sh {{phase}}
 
-# run core simulation tests and app package tests
+# run core, mesh and host tests
 test: fofoca
     odin test src/core
     odin test src/p2p

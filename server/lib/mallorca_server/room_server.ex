@@ -1,22 +1,16 @@
 defmodule MallorcaServer.RoomServer do
   @moduledoc """
-  Runtime state for one room: the attached host connection (if any) and the set
-  of connected browser players. This process is the source of truth for the
-  roster. It monitors each player's LiveView process (so a closed tab auto-
-  leaves), notifies the host of `player_join`/`player_leave` over the TCP link,
-  and broadcasts roster changes to LiveViews over PubSub.
+  Maintains one room's host, browser roster and latest grid snapshots.
 
-  See `docs/m6-network-protocol.md`.
+  Process monitors remove disconnected participants. The host receives
+  player changes over TCP. Browser views receive updates through PubSub.
   """
   use GenServer
   require Logger
 
   alias MallorcaServer.{Rooms, HostConn}
 
-  # Player names are assigned from the Orca operator vocabulary (the A–Z ops,
-  # same names the native app shows on hover) instead of being user-chosen.
-  # Scanned in order, first unused wins, so a fresh room hands out add, subtract,
-  # clock, … deterministically.
+  # Keep names in A–Z operator order.
   @operator_names ~w(add subtract clock delay east if generator halt increment
                      jump konkat lesser multiply north read push query random
                      south track euclid variable west teleport yump lerp)
@@ -45,7 +39,7 @@ defmodule MallorcaServer.RoomServer do
     GenServer.cast(Rooms.via(code), {:edit, edit_map})
   end
 
-  @doc "Route an evaluated snapshot from the host to its player's LiveView."
+  @doc "Cache the host snapshot and broadcast it to room subscribers."
   def route_snapshot(code, snapshot) do
     GenServer.cast(Rooms.via(code), {:snapshot, snapshot})
   end
@@ -84,9 +78,7 @@ defmodule MallorcaServer.RoomServer do
   end
 
   def handle_call(:info, _from, state) do
-    # The native host is shown as a participant on the dashboard (its grid is
-    # cached under the reserved "host" pid); it is not a browser player, so it
-    # is not part of the roster used for /room or the host's welcome.
+    # Include the native grid in dashboard results only. The host roster lists browsers.
     players =
       if state.host,
         do: roster(state) ++ [%{id: "host", name: "host (native)"}],
@@ -115,8 +107,6 @@ defmodule MallorcaServer.RoomServer do
   def handle_cast({:snapshot, snapshot}, state) do
     pid = Map.get(snapshot, "pid")
 
-    # Fan every snapshot (players *and* the native "host" grid) out to all
-    # LiveViews in the room, so any viewer can watch any session's live grid.
     if pid do
       Phoenix.PubSub.broadcast(
         MallorcaServer.PubSub,
@@ -155,8 +145,7 @@ defmodule MallorcaServer.RoomServer do
     state.players |> Map.values() |> Enum.map(&%{id: &1.id, name: &1.name})
   end
 
-  # Pick the first operator name not already taken in this room; if the whole
-  # A–Z vocabulary is in use, fall back to the first free numbered operator.
+  # Use numbered names once every operator name is taken.
   defp assign_operator_name(state) do
     used = for {_sub, p} <- state.players, do: p.name
 

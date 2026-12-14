@@ -1,6 +1,4 @@
-// Per-cell mark flags, mirroring orca-c's Mark_flags (gbuffer.h).
-// The mark buffer is per-tick scratch output: cleared at the start of
-// every tick, written during the scan, read by the UI for highlighting.
+// Per-cell flags for one scan, matching Orca-c’s Mark_flags (gbuffer.h).
 package core
 
 Mark_Flag :: enum u8 {

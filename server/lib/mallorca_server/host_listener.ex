@@ -1,10 +1,6 @@
 defmodule MallorcaServer.HostListener do
   @moduledoc """
-  Accepts native-host TCP connections and hands each socket to a `HostConn`
-  GenServer (supervised by `MallorcaServer.HostConnSupervisor`). The listener
-  itself does nothing but accept; all protocol handling lives in `HostConn`.
-
-  See `docs/m6-network-protocol.md`.
+  Transfers each accepted TCP socket to a supervised `HostConn`.
   """
   use GenServer
   require Logger
@@ -26,8 +22,7 @@ defmodule MallorcaServer.HostListener do
         {:ok, %{listen: listen, port: port}}
 
       {:error, reason} ->
-        # Don't take the whole app down (e.g. port already bound) — log and
-        # stay out of the supervision tree.
+        # The web app can still start when the host port is unavailable.
         Logger.error("HostListener: could not listen on #{port}: #{inspect(reason)}")
         :ignore
     end
@@ -40,8 +35,7 @@ defmodule MallorcaServer.HostListener do
     {:ok, pid} =
       DynamicSupervisor.start_child(MallorcaServer.HostConnSupervisor, {HostConn, socket})
 
-    # Transfer ownership, *then* let the conn arm active mode (avoids a race
-    # where tcp messages would be delivered to the listener).
+    # Activating first could deliver the host’s messages to the listener.
     :ok = :gen_tcp.controlling_process(socket, pid)
     HostConn.activate(pid)
 

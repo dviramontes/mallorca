@@ -1,7 +1,4 @@
-// Room lifecycle for mallorca's p2p mode: state machine on top of the
-// fofoca binding (fofoca_ffi.odin). Replaces net.odin's Phoenix
-// host/client with serverless snapshot streaming — see the design plan
-// ("Key design decisions", "Phase 4") for the snapshot-not-replay rationale.
+// Serverless rooms and snapshot exchange. See docs/p2p-protocol.md.
 package p2p
 
 import orca "../core"
@@ -16,9 +13,7 @@ Status :: enum {
 	Connected,
 }
 
-// A remote peer's grid: display-only, never ticked locally (see the plan's
-// "snapshot streaming, not edit replay" decision). Same fields as the old
-// Host_Sim minus its per-tick events buffer.
+// Display replica of a peer’s grid. Never advance it locally.
 Peer_Sim :: struct {
 	grid:      orca.Grid,
 	marks:     []orca.Mark,
@@ -40,14 +35,14 @@ Ink_Cell :: struct {
 // Tint sentinel from jam_pick: negative means the local peer won the cell.
 JAM_LOCAL :: -1
 
-// One remote candidate for jam LWW compose (tests + draw).
+// One remote candidate for a jam cell.
 Jam_Remote_Cell :: struct {
 	glyph: u8,
 	seq:   u64,
 	tint:  int,
 }
 
-// Flags parsed from argv, consumed by open.
+// Room options for start.
 Cli_Opts :: struct {
 	join_hash: string, // "" => create a new room
 	room_name: string,
@@ -61,8 +56,7 @@ Cli_Opts :: struct {
 
 State :: struct {
 	pipe:                ^Pipe,
-	// Owns every FFI call once open; see worker.odin. nil until open
-	// succeeds, so a single-player session spawns no thread and no queues.
+	// Only open rooms allocate a worker and queues.
 	worker:              ^Worker,
 	room_name:           string,
 	hash:                string,
@@ -82,16 +76,13 @@ State :: struct {
 	last_synced_playing: bool,
 }
 
-// Shared transport state merged into the mesh's CRDT doc so every peer's bpm
-// and play/pause follow the same clock (Phase 5, optional shared transport).
+// Playback settings shared through the room document.
 Transport_Msg :: struct {
 	bpm:     int,
 	playing: bool,
 }
 
-// Wire message for the one message type this protocol carries. Field names
-// match the JSON keys directly (no tag renaming), same convention net.odin
-// used for its snapshot message.
+// Field names match the snapshot JSON keys.
 Snapshot_Msg :: struct {
 	t:    string,
 	w:    int,
@@ -101,14 +92,11 @@ Snapshot_Msg :: struct {
 	ink:  []Ink_Cell, // sparse user-edit seqs (seq > 0); omitted by old peers
 }
 
-// Build Opts from cli, open the pipe (create when join_hash == ""), and
-// on success print the room line + bare hash + join hint to stdout (per the
-// plan's Phase 4 open bullet).
+// Create a room when join_hash is empty, otherwise join it. Print the hash
+// and join hint on success.
 //
-// open is the one blocking FFI call left on the render thread: it stands
-// up the endpoint and discovery, and main.odin runs it before the window opens
-// precisely so the stall is invisible. Everything after it goes through the
-// worker spawned at the end of this proc.
+// Call before opening the window. Endpoint creation and discovery block the
+// caller.
 start :: proc(cli: Cli_Opts) -> (st: State, ok: bool) {
 	st.sims = make(map[string]^Peer_Sim)
 	st.rx = make(map[string]^[dynamic]u8)
@@ -165,13 +153,7 @@ start :: proc(cli: Cli_Opts) -> (st: State, ok: bool) {
 	return st, true
 }
 
-// Take everything the worker has received since last frame, guard against our
-// own echo, accumulate per-nick bytes, and apply each newline-delimited JSON
-// line as it completes.
-//
-// The FFI is no longer touched here — the worker already did the blocking
-// recv. What remains is pure CPU on the render thread, which is what lets
-// apply keep mutating sims with no locking.
+// Drain the worker inbox on the render thread and ignore self-echoes.
 poll :: proc(st: ^State) {
 	if st.worker == nil {
 		return
@@ -187,8 +169,7 @@ poll :: proc(st: ^State) {
 	clear(&st.rx_batch)
 }
 
-// Append one frame's bytes to that peer's partial-line buffer and apply every
-// complete line. Split out from poll so tests can drive it without a mesh.
+// Apply complete lines and keep the trailing fragment for this sender.
 feed :: proc(st: ^State, nick: string, bytes: []u8) {
 	rxbuf, has := st.rx[nick]
 	if !has {
@@ -208,9 +189,8 @@ feed :: proc(st: ^State, nick: string, bytes: []u8) {
 	}
 }
 
-// Apply one decoded snapshot line: lazily create the sender's sim on first
-// contact, realloc on a dimension change, copy cells, apply sparse ink seqs,
-// and recompute display marks. Any t other than "snapshot" is dropped.
+// Replace the sender’s display grid, ink and marks from a snapshot. Ignore
+// other message types.
 @(private = "file")
 apply :: proc(st: ^State, nick: string, line: string) {
 	msg: Snapshot_Msg
@@ -279,10 +259,10 @@ ink_from_seqs :: proc(
 	return ink[:]
 }
 
-// Jam LWW: max user-edit seq wins (including clear / '.'). When every seq is
-// 0, local non-empty wins, else the first non-empty remote in `remotes` order.
-// The caller passes them in a stable order (ascending view_id, i.e. join order)
-// so the seq-0 fallback picks a deterministic, flicker-free winner.
+// The highest edit sequence wins, including clears. With no edits, prefer a
+// nonempty local glyph and then the first nonempty remote.
+//
+// Supply remotes in stable order to keep that fallback deterministic.
 jam_pick :: proc(
 	local_glyph: u8,
 	local_seq: u64,
@@ -331,16 +311,13 @@ send_own :: proc(st: ^State, grid: orca.Grid, tick: uint, seqs: []u64) {
 	send_snapshot(st, "", grid, tick, seqs)
 }
 
-// Directed send to one nick — used for backfill snapshots to a peer that just
-// joined (mesh frames aren't retained, so a fresh peer has seen nothing yet).
+// Send a new peer the current grid. The mesh retains no history.
 send_own_to :: proc(st: ^State, to: string, grid: orca.Grid, tick: uint, seqs: []u64) {
 	send_snapshot(st, to, grid, tick, seqs)
 }
 
-// Marshal the grid into one newline-terminated wire line. The result is
-// heap-owned, never temp: it is handed to the mesh worker, which may not
-// consume it until after the render thread has already reset its temp arena.
-// Returns nil when the snapshot can't be marshalled.
+// Return a heap-owned, newline-terminated snapshot or nil on encoding
+// failure. The worker may read it after the current frame ends.
 @(private = "file")
 build_snapshot :: proc(grid: orca.Grid, tick: uint, seqs: []u64) -> []u8 {
 	snap := Snapshot_Msg {
@@ -362,9 +339,7 @@ build_snapshot :: proc(grid: orca.Grid, tick: uint, seqs: []u64) -> []u8 {
 	return line
 }
 
-// `to == ""` broadcasts; otherwise a directed send to that nickname. Hands the
-// line to the worker rather than sending it here — send blocks until the
-// engine has actually gossiped the frame.
+// An empty recipient broadcasts to the room.
 @(private = "file")
 send_snapshot :: proc(st: ^State, to: string, grid: orca.Grid, tick: uint, seqs: []u64) {
 	if st.worker == nil {
@@ -377,9 +352,8 @@ send_snapshot :: proc(st: ^State, to: string, grid: orca.Grid, tick: uint, seqs:
 	worker_enqueue(st.worker, Send_Req{to = strings.clone(to), payload = line})
 }
 
-// Push our own bpm/playing into the shared CRDT doc. No-op when the room isn't
-// open. Records what we pushed so the roster tick's adopt-side doesn't turn
-// around and treat our own merge as a remote change (feedback loop).
+// Publish local playback settings if a room is open. Remember the values to
+// suppress echoes during reconciliation.
 share_transport :: proc(st: ^State, bpm: int, playing: bool) {
 	if st.worker == nil {
 		return
@@ -393,8 +367,7 @@ share_transport :: proc(st: ^State, bpm: int, playing: bool) {
 	worker_enqueue(st.worker, Merge_Req{json = merge})
 }
 
-// Marshal bpm/playing into an RFC 7386 merge document. Heap-owned for the same
-// reason as build_snapshot. Returns "" when marshalling fails.
+// Return a heap-owned RFC 7386 merge document or "" on encoding failure.
 @(private = "file")
 build_transport_merge :: proc(bpm: int, playing: bool) -> string {
 	msg := Transport_Msg {
@@ -409,9 +382,7 @@ build_transport_merge :: proc(bpm: int, playing: bool) -> string {
 	return strings.clone(string(data))
 }
 
-// Shape of peers_json — the agent-gossip `peers` document, not a bare
-// string array. Only `nickname` is consumed; other RosterEntry fields are
-// ignored by the unmarshaler.
+// Only the nickname field of each roster entry is needed.
 @(private = "file")
 Fofoca_Roster_Entry :: struct {
 	nickname: string,
@@ -422,9 +393,8 @@ Fofoca_Roster :: struct {
 	peers: []Fofoca_Roster_Entry,
 }
 
-// Extract peer nicknames from a peers_json document.
-// ok=false on empty input or parse failure — callers must not treat that as
-// "everyone left" when peer_count still reports peers.
+// Return ok=false for empty or malformed input. An unreadable roster cannot
+// establish that everyone left.
 parse_roster_nicks :: proc(
 	peers_json: string,
 	allocator := context.temp_allocator,
@@ -446,14 +416,8 @@ parse_roster_nicks :: proc(
 	return nicks, true
 }
 
-// What one roster tick wants the host to do. The reconciliation itself is
-// pure mesh bookkeeping, but its outcomes are all host concerns — a status
-// line, the transport clock, silencing sustained notes — so they are returned
-// rather than applied. That is what keeps this package free of `App` and
-// therefore importable by it.
-//
-// `statuses` are in the order they occurred and are owned by the caller's
-// allocator; a host that only shows the newest can take the last.
+// Host actions requested by roster reconciliation. Status messages use the
+// caller’s allocator and appear in arrival order.
 Roster_Result :: struct {
 	statuses:    []string,
 	bpm:         Maybe(int), // adopt this bpm from the shared doc
@@ -461,15 +425,8 @@ Roster_Result :: struct {
 	flush_notes: bool, // remote paused us: silence sustained notes
 }
 
-// Roster reconciliation: peer count -> status, peers_json diff -> join/leave
-// sims (with directed backfill on join), own-nick collision warning, and (in
-// join mode) the 15s-alone one-shot hint.
-//
-// The 1s cadence comes from the worker, which republishes the roster once per
-// ROSTER_PERIOD and bumps a generation. Reconciling on a generation change
-// rather than a local timer keeps the old "exactly once per fresh read"
-// semantics — including alone_elapsed's assumption that this body runs about
-// once a second — without the render thread ever calling the FFI.
+// Reconcile each worker generation once. The alone timer assumes one fresh
+// roster per second.
 roster_tick :: proc(
 	st: ^State,
 	grid: orca.Grid,
@@ -483,9 +440,8 @@ roster_tick :: proc(
 ) -> (
 	res: Roster_Result,
 ) {
-	// Assign res.statuses at each return, not via `defer`: a deferred
-	// assignment to a named return is dropped (the return copy is taken
-	// before defers run), which silently ate every status line before.
+	// Assign statuses before each return. Odin copies named results before
+	// deferred assignments run.
 	out := make([dynamic]string, allocator)
 
 	if st.worker == nil {
@@ -493,9 +449,7 @@ roster_tick :: proc(
 		return
 	}
 
-	// Surface anything the worker failed at. last_error is thread_local on the
-	// Rust side, so the worker captured the message for us; calling
-	// last_error_string() here would read our own empty slot.
+	// Consume any error the worker captured.
 	if msg := worker_take_error(st.worker); msg != "" {
 		defer delete(msg)
 		append(&out, fmt.aprintf("mesh: %s", msg, allocator = allocator))
@@ -514,9 +468,8 @@ roster_tick :: proc(
 	st.status = .Connected if st.peer_count > 0 else .Alone
 
 	peers, roster_ok := parse_roster_nicks(snap.peers_json, context.temp_allocator)
-	// A missing/unreadable roster must not wipe sims while the mesh still
-	// reports peers (grow-during-read used to yield a zeroed buffer → empty
-	// parse → every remote "left"). Skip join/leave reconciliation that tick.
+	// Keep existing peers when a positive count contradicts an unreadable
+	// roster.
 	roster_usable := roster_ok && !(len(peers) == 0 && st.peer_count > 0)
 	if roster_usable {
 		seen := make(map[string]bool, allocator = context.temp_allocator)
@@ -527,10 +480,8 @@ roster_tick :: proc(
 				continue
 			}
 			seen[nick] = true
-			// apply() may have created the sim from a snapshot that beat this
-			// roster read; announced greets exactly once either way. Backfill
-			// matters because the mesh keeps no history — a paused host would
-			// otherwise never send the newcomer its grid.
+			// A snapshot can create the replica first. Gate both the greeting and
+			// backfill on announced.
 			sim, exists := st.sims[nick]
 			if !exists {
 				sim = new_sim(st, nick, grid.width, grid.height)
@@ -552,9 +503,8 @@ roster_tick :: proc(
 		for nick in gone {
 			sim := st.sims[nick]
 			free_sim(sim)
-			// Free what the maps cloned, or every departure leaks a key and the
-			// rx buffer. `nick` aliases the sims key, so free dk last (after the
-			// last read of nick); rk is feed's separate clone of the rx key.
+			// The two maps own separate key copies. Free dk last because nick
+			// aliases it.
 			if rk, rbuf := delete_key(&st.rx, nick); rbuf != nil {
 				delete(rbuf^)
 				free(rbuf)
@@ -593,11 +543,8 @@ roster_tick :: proc(
 		}
 	}
 
-	// Adopt shared transport state (bpm/playing) from the doc. Only react to
-	// values that differ both from our current local state and from what we
-	// last reconciled (ours or previously adopted) — a value we already know
-	// about is either unchanged or the echo of our own last merge, not a new
-	// remote change.
+	// Adopt only changes that differ from both local and last synchronized
+	// values.
 	state_json := snap.state_json
 	if state_json != "" {
 		remote: Transport_Msg
@@ -607,8 +554,7 @@ roster_tick :: proc(
 			   allocator = context.temp_allocator,
 		   ) ==
 		   nil {
-			// Ignore an out-of-range shared bpm: this side never re-clamps what
-			// it adopts, so a bad peer could otherwise push everyone past BPM_MAX.
+			// Validate remote tempo here. Adoption bypasses the local clamp.
 			in_range := remote.bpm >= bpm_min && remote.bpm <= bpm_max
 			if in_range && remote.bpm != bpm && remote.bpm != st.last_synced_bpm {
 				st.last_synced_bpm = remote.bpm
@@ -634,9 +580,7 @@ roster_tick :: proc(
 	return
 }
 
-// Number of distinct peer tints. The palette itself is the host's business
-// (`REMOTE_TINTS` in main.odin, which asserts its length against this); this
-// package only needs the modulus to hash a nickname into it.
+// Hash modulus for the host’s peer palette.
 TINT_COUNT :: 6
 
 // FNV-1a over the nickname → stable index into the host's tint palette.
@@ -672,8 +616,7 @@ free_sim :: proc(sim: ^Peer_Sim) {
 }
 
 shutdown :: proc(st: ^State) {
-	// Stop the worker first: it must be joined before anything frees the
-	// queues it writes into, and before close consumes the pipe it holds.
+	// Join the worker before releasing its queues or closing its pipe.
 	worker_stop(st.worker)
 	st.worker = nil
 	for f in st.rx_batch {
@@ -697,9 +640,7 @@ shutdown :: proc(st: ^State) {
 	delete(st.hash)
 	delete(st.nick)
 	if st.pipe != nil {
-		// Blocks for DEPARTURE_GRACE (750ms) on the Rust side. Harmless here:
-		// defers run LIFO, so k2.shutdown() has already torn the window down
-		// by the time main.odin reaches this.
+		// Rust waits for DEPARTURE_GRACE (750 ms) before closing.
 		close(st.pipe)
 	}
 	st^ = {}
