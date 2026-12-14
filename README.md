@@ -10,6 +10,10 @@ MIDI output — while other people join the shared demo room from a browser and
 live-code together. See
 [Quickstart: hosting and joining a room](#quickstart-hosting-and-joining-a-room).
 
+Open the [code walkthrough](docs/walkthrough.html) locally in a browser to
+follow a cell edit through the VM to MIDI output. Use the arrow keys to move
+between slides and press `N` for presenter notes.
+
 > [!NOTE]
 > Mallorca is a work in progress and currently runs on macOS because that is
 > the platform being used to develop it. macOS is not intended to be a permanent
@@ -119,7 +123,7 @@ plays through its MIDI output. The dashboard at `http://localhost:4000/admin`
 
 | Input | Action |
 | --- | --- |
-| Arrow keys | Move the cursor |
+| Arrow keys or left-click a cell | Move the cursor, then type to replace the character |
 | `Shift` + arrow keys | Extend a rectangular selection |
 | Letters, digits, and operator symbols | Write a glyph at the cursor |
 | `Backspace`, `Delete`, or `.` | Clear the selection (or the current cell) |
