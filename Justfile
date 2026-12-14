@@ -6,7 +6,7 @@ default:
     @just --list
 
 # pinned karl2d revision (update deliberately)
-karl2d_rev := "5e7546f976934c6fdfac979cef54271a10147086"
+karl2d_rev := "a1114e8210a6c7c39c99b28339671d7a85073162"
 
 # the fofoca cargo workspace (p2p rooms, see docs/p2p-protocol.md). Its own repo
 # since the extraction; cloned into fofoca/ by `just setup`, same as karl2d.

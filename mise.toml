@@ -4,7 +4,7 @@
 # local builds diverge from CI. rustup installs the pinned version on the first
 # cargo invocation inside fofoca/ (see AGENTS.md).
 [tools]
-odin = "latest"
+odin = "dev-2026-12"
 just = "latest"
 erlang = "latest"
 elixir = "latest"

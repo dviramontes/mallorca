@@ -23,7 +23,7 @@ jobs:
         uses: laytan/setup-odin@v2
         with:
           token: ${{ github.token }}
-          release: latest
+          release: dev-2026-12
 
       - name: Install just
         run: brew install just

@@ -1,6 +1,7 @@
 package main
 
-import NS "core:sys/darwin/Foundation"
+import ObjC "core:sys/darwin/ObjectiveC"
+import NS "vendor:darwin/AppKit"
 
 // karl2d's mac_init (platform_mac.odin) sets a main menu with only the app
 // menu's Quit item — enough to quit, but macOS window shortcuts (Cmd+M,
@@ -18,7 +19,7 @@ setup_menu_bar :: proc() {
 	file_menu := NS.Menu.alloc()->initWithTitle(NS.AT("File"))
 	file_menu->addItemWithTitle(
 		NS.AT("Close Window"),
-		NS.sel_registerName(cstring("performClose:")),
+		ObjC.sel_registerName("performClose:"),
 		NS.AT("w"),
 	)
 	file_item->setSubmenu(file_menu)
@@ -27,17 +28,17 @@ setup_menu_bar :: proc() {
 	window_menu := NS.Menu.alloc()->initWithTitle(NS.AT("Window"))
 	window_menu->addItemWithTitle(
 		NS.AT("Minimize"),
-		NS.sel_registerName(cstring("performMiniaturize:")),
+		ObjC.sel_registerName("performMiniaturize:"),
 		NS.AT("m"),
 	)
 	window_menu->addItemWithTitle(
 		NS.AT("Zoom"),
-		NS.sel_registerName(cstring("performZoom:")),
+		ObjC.sel_registerName("performZoom:"),
 		NS.AT(""),
 	)
 	full_screen_item := window_menu->addItemWithTitle(
 		NS.AT("Enter Full Screen"),
-		NS.sel_registerName(cstring("toggleFullScreen:")),
+		ObjC.sel_registerName("toggleFullScreen:"),
 		NS.AT("f"),
 	)
 	full_screen_item->setKeyEquivalentModifierMask({.Command, .Control})

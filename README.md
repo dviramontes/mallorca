@@ -53,7 +53,7 @@ the project roadmap.
 ## Requirements
 
 - macOS for the current implementation
-- A recent [Odin compiler](https://odin-lang.org/docs/install/)
+- [Odin dev-2026-12](https://github.com/odin-lang/Odin/releases/tag/dev-2026-12) (`mise install odin`)
 - [just](https://github.com/casey/just)
 - [Elixir](https://elixir-lang.org/install.html) — only for network mode (the `server/` Phoenix app)
 
