@@ -7,7 +7,7 @@ karl2d_rev := "a1114e8210a6c7c39c99b28339671d7a85073162"
 
 fofoca_repo := "https://github.com/fofoca-network/fofoca"
 
-fofoca_rev := "53df47bf4f4a55ddff476faec7e496339006cfce"
+fofoca_rev := "07a7c9b1048d422c7eca580254ce9f0fc1fa6937"
 
 fofoca_manifest := "fofoca/Cargo.toml"
 
