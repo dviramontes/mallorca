@@ -33,6 +33,8 @@ record_env() {
 	log "environment recorded -> $OUT/env.tsv"
 }
 
+# This stub predates the move to src/p2p. See docs/ffi-cost.md#method
+# before using the no-mesh build as a baseline.
 write_nomesh_stub() {
 	cat >"$1" <<'ODIN'
 #+build darwin
@@ -276,6 +278,8 @@ attribute_crates() {
 	fi
 
 	log "attributing with nm address deltas"
+	# Keep symbols in address order. The gap to the next symbol estimates
+	# each size and can include alignment padding.
 	nm -n -U "$OUT/mallorca-mesh" 2>/dev/null |
 		awk '$2 ~ /^[tT]$/ {print $1, $3}' >"$WORK/text-syms.txt"
 
@@ -328,6 +332,7 @@ def bucket(dem_name, raw):
         crate = rest[:n]
         if crate and crate not in RUNTIME:
             return crate
+    # Strip Rust symbol hashes so PATHHEAD cannot mistake a suffix for a crate.
     clean = re.sub(r'::h[0-9a-f]{16}\b', '', dem_name.replace('$LT$', '<').replace('..', '::'))
     hits = PATHHEAD.findall(clean)
     for h in hits:
@@ -376,6 +381,7 @@ sample_pid() {
 		local line threads
 		line=$(ps -o rss=,vsz=,%cpu=,time= -p "$pid" 2>/dev/null | tr -s ' ' | sed 's/^ //') || break
 		[ -z "$line" ] && break
+		# On macOS, ps -M includes a header and a process row before the threads.
 		threads=$(($(ps -M "$pid" 2>/dev/null | wc -l | tr -d ' ') - 2))
 		echo "$t,$(echo "$line" | tr ' ' ','),$threads" >>"$csv"
 		if [ "$t" -eq $((secs * 4 / 5)) ]; then

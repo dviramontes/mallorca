@@ -32,6 +32,7 @@ Frame :: struct {
 foreign fofoca_ffi {
 	@(link_name = "fofoca_open")
 	open :: proc(opts: ^Opts) -> ^Pipe ---
+	// The pipe owns the ID, name and nickname strings until close.
 	@(link_name = "fofoca_id")
 	id :: proc(h: ^Pipe) -> cstring ---
 	@(link_name = "fofoca_name")
@@ -76,6 +77,7 @@ sized_json :: proc(
 		if needed <= 0 {
 			return ""
 		}
+		// Reserve one byte for NUL and allow for growth between calls.
 		ncap := max(int(needed) + 1 + 64, cap_hint)
 		buf := make([]u8, ncap, allocator)
 		n := fn(h, raw_data(buf), c.size_t(len(buf)))
@@ -85,6 +87,7 @@ sized_json :: proc(
 		if int(n) < len(buf) {
 			return string(buf[:n])
 		}
+		// If the document outgrew the buffer, copy_out returned its length without writing.
 		cap_hint = int(n) + 1 + 64
 	}
 	return ""
@@ -106,6 +109,7 @@ clone_cstring :: proc(s: cstring, allocator := context.allocator) -> string {
 	return out
 }
 
+// Read the thread-local error on the thread that made the failing call.
 last_error_string :: proc(allocator := context.temp_allocator) -> string {
 	return clone_cstring(last_error(), allocator)
 }

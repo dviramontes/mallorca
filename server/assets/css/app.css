@@ -11,6 +11,7 @@
   themes: false;
 }
 
+/* Orca palette from https://metasyn.srht.site/learn-orca/styles/shared.css */
 @plugin "daisyui/packages/bundle/daisyui-theme" {
   name: "orca";
   default: true;

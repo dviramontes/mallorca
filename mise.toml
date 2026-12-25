@@ -1,3 +1,5 @@
+# Leave Rust to rustup. A mise Rust entry sets RUSTUP_TOOLCHAIN and
+# overrides the toolchain pinned in fofoca/rust-toolchain.toml.
 [tools]
 odin = "dev-2026-12"
 just = "latest"

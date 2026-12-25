@@ -343,6 +343,8 @@ host_poll :: proc(st: ^Host_State) -> (alive: bool) {
 	}
 }
 
+// All grids share sustained notes. The caller advances them once per tick,
+// or adding players would shorten every note.
 host_tick :: proc(
 	st: ^Host_State,
 	midi: ^Midi,

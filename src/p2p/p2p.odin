@@ -235,6 +235,8 @@ ink_from_seqs :: proc(
 	return ink[:]
 }
 
+// A newer clear wins over an older glyph. Keep remotes in stable order
+// so ties and cells without edits resolve consistently.
 jam_pick :: proc(
 	local_glyph: u8,
 	local_seq: u64,
@@ -419,6 +421,7 @@ roster_tick :: proc(
 	st.status = .Connected if st.peer_count > 0 else .Alone
 
 	peers, roster_ok := parse_roster_nicks(snap.peers_json, context.temp_allocator)
+	// An unreadable roster or an empty list with a positive count cannot establish departures.
 	roster_usable := roster_ok && !(len(peers) == 0 && st.peer_count > 0)
 	if roster_usable {
 		seen := make(map[string]bool, allocator = context.temp_allocator)
@@ -434,6 +437,7 @@ roster_tick :: proc(
 				sim = new_sim(st, nick, grid.width, grid.height)
 				st.sims[strings.clone(nick)] = sim
 			}
+			// A snapshot can create the replica before the roster announces the peer.
 			if !sim.announced {
 				sim.announced = true
 				send_own_to(st, nick, grid, tick, edit_seqs)
@@ -455,6 +459,7 @@ roster_tick :: proc(
 				free(rbuf)
 				delete(rk)
 			}
+			// nick aliases the sims key. Free it after formatting the departure message.
 			dk, _ := delete_key(&st.sims, nick)
 			append(&out, fmt.aprintf("%s left", nick, allocator = allocator))
 			delete(dk)

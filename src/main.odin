@@ -397,6 +397,7 @@ main :: proc() {
 	defer k2.destroy_font(font_italic)
 
 	for {
+		// Drain AppKit and OpenGL temporaries each frame to bound idle memory use.
 		pool := NS.AutoreleasePool.alloc()->init()
 		when MALLORCA_PROFILE {
 			t_frame := prof_now()
@@ -1433,6 +1434,7 @@ Operator_Overview_Entry :: struct {
 	text:  string,
 }
 
+// Descriptions adapted from the original Hundred Rabbits Orca guide using Orca-c names.
 OPERATOR_OVERVIEW :: [?]Operator_Overview_Entry {
 	{"A", "add(a b): Sum inputs."},
 	{"B", "subtract(a b): Difference of inputs."},

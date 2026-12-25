@@ -14,6 +14,7 @@ fofoca_manifest := "fofoca/Cargo.toml"
 setup:
     test -d karl2d || git clone {{karl2d_repo}} karl2d
     git -C karl2d fetch --quiet origin
+    # Only revert the legacy macOS modifier patch when its contents match exactly.
     if [ "$(git -C karl2d hash-object platform_mac.odin)" = b9ccb4097e490ffda9e94c3af5f4ed770fc35cdf ]; then git -C karl2d restore --worktree platform_mac.odin; fi
     git -C karl2d checkout --detach {{karl2d_rev}}
     test -d fofoca || git clone {{fofoca_repo}} fofoca
@@ -21,8 +22,12 @@ setup:
     git -C fofoca cat-file -e {{fofoca_rev}}^{commit} 2>/dev/null || git -C fofoca fetch origin {{fofoca_rev}}
     git -C fofoca checkout --detach --quiet {{fofoca_rev}}
 
+# Mallorca uses CoreMIDI directly. The unused CoreAudio backend retains
+# AudioToolbox allocations while idle.
 defines := "-define:KARL2D_AUDIO_BACKEND=nil"
 
+# Match LSMinimumSystemVersion in Info.plist. A higher linker default
+# can prevent LaunchServices from opening the app on older Macs.
 min_os := "-minimum-os-version:11.0.0"
 
 fofoca:
@@ -70,6 +75,7 @@ bundle: fofoca && app-bundle app-sign
     mkdir -p bin
     odin build src -o:speed {{defines}} {{min_os}} -out:bin/mallorca
 
+# Sign after bundling so the signature covers Info.plist and the icon.
 [private]
 app-sign:
     codesign --force --sign - bin/Mallorca.app

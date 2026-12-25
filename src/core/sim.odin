@@ -154,6 +154,7 @@ PROJECTED :: Mark{.Projected}
 
 @(private = "file")
 port :: proc(s: ^Sim, y, x, dy, dx: int, flags: Mark) {
+	// Orca-c locks operands by default. NONLOCKING supplies the same bit so XOR cancels it.
 	mark_rel(s, y, x, dy, dx, flags ~ {.Lock})
 }
 

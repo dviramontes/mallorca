@@ -74,6 +74,8 @@ request_destroy :: proc(r: Request) {
 	}
 }
 
+// Until worker_stop joins the thread, only the worker may use the pipe.
+// Rust recv borrows it mutably and can block the render thread.
 worker_start :: proc(pipe: ^Pipe) -> ^Worker {
 	w := new(Worker)
 	w.pipe = pipe
@@ -112,6 +114,7 @@ worker_stop :: proc(w: ^Worker) {
 	free(w)
 }
 
+// The queue takes ownership even on failure. A full queue frees the request.
 worker_enqueue :: proc(w: ^Worker, req: Request) -> bool {
 	sync.mutex_lock(&w.out_mu)
 	defer sync.mutex_unlock(&w.out_mu)
@@ -124,6 +127,7 @@ worker_enqueue :: proc(w: ^Worker, req: Request) -> bool {
 	return true
 }
 
+// The caller must release each drained frame with inbound_destroy.
 worker_drain_inbox :: proc(w: ^Worker, dst: ^[dynamic]Inbound) {
 	clear(dst)
 	sync.mutex_lock(&w.in_mu)
@@ -131,6 +135,7 @@ worker_drain_inbox :: proc(w: ^Worker, dst: ^[dynamic]Inbound) {
 	sync.mutex_unlock(&w.in_mu)
 }
 
+// The caller owns both JSON strings in a fresh snapshot.
 worker_take_roster :: proc(w: ^Worker, last_gen: u64) -> (snap: Roster_Snapshot, ok: bool) {
 	sync.mutex_lock(&w.ros_mu)
 	defer sync.mutex_unlock(&w.ros_mu)
@@ -200,6 +205,7 @@ worker_proc :: proc(t: ^thread.Thread) {
 			due = false
 			last_roster = time.tick_now()
 			count := int(peer_count(w.pipe))
+			// The render thread may read these strings after the worker resets its temporary arena.
 			peers := peers_json_string(w.pipe, context.allocator)
 			state := state_json_string(w.pipe, context.allocator)
 			worker_publish_roster(w, count, peers, state)
