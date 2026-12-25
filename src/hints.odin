@@ -3,8 +3,6 @@ package main
 import orca "core"
 import "core:fmt"
 
-// Match input offsets in core/sim.odin even for empty cells and inactive
-// operators.
 argument_description :: proc(grid: orca.Grid, ox, oy, cx, cy: int) -> string {
 	g := orca.grid_get(grid, ox, oy)
 	dx, dy := cx - ox, cy - oy
@@ -121,15 +119,8 @@ argument_description :: proc(grid: orca.Grid, ox, oy, cx, cy: int) -> string {
 	return ""
 }
 
-// An argument takes priority over the glyph name. For example, C in a
-// generator source is data.
-//
-// Exclude locked data and comments from candidate owners. Scan order breaks
-// ties.
 hint_owner_hidden :: proc(glyph: u8, mark: orca.Mark) -> bool {
 	if mark & {.Lock, .Sleep} == {} {return false}
-	// Event operators mark themselves Output+Lock only when they fire. They
-	// remain operators on those ticks; Input/Sleep still identifies data.
 	if .Output in mark && mark & {.Input, .Sleep} == {} {
 		switch glyph {
 		case ':', '%', '!', '?', '=', ';':

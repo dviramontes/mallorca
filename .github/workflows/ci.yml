@@ -28,7 +28,6 @@ jobs:
       - name: Install just
         run: brew install just
 
-      # Fetch fofoca before reading its Rust toolchain pin.
       - name: Set up karl2d and fofoca
         run: just setup
 

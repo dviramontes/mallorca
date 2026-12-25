@@ -1,4 +1,3 @@
-// Serverless rooms and snapshot exchange. See docs/p2p-protocol.md.
 package p2p
 
 import orca "../core"
@@ -13,38 +12,33 @@ Status :: enum {
 	Connected,
 }
 
-// Display replica of a peer’s grid. Never advance it locally.
 Peer_Sim :: struct {
 	grid:      orca.Grid,
 	marks:     []orca.Mark,
-	seqs:      []u64, // per-cell user-edit generation; 0 = never user-touched
+	seqs:      []u64,
 	tick:      uint,
 	name:      string,
-	tint:      int, // REMOTE_TINTS index from hash(name); for draw color only
-	view_id:   int, // unique join-order id for ` view cycling (not color)
-	announced: bool, // greeted once (backfill + join notice); apply & roster share it
+	tint:      int,
+	view_id:   int,
+	announced: bool,
 }
 
-// One sparse ink entry on the wire: cell coords + that peer's edit seq.
 Ink_Cell :: struct {
 	x: int,
 	y: int,
 	s: u64,
 }
 
-// Tint sentinel from jam_pick: negative means the local peer won the cell.
 JAM_LOCAL :: -1
 
-// One remote candidate for a jam cell.
 Jam_Remote_Cell :: struct {
 	glyph: u8,
 	seq:   u64,
 	tint:  int,
 }
 
-// Room options for start.
 Cli_Opts :: struct {
-	join_hash: string, // "" => create a new room
+	join_hash: string,
 	room_name: string,
 	nick:      string,
 	private:   bool,
@@ -56,47 +50,39 @@ Cli_Opts :: struct {
 
 State :: struct {
 	pipe:                ^Pipe,
-	// Only open rooms allocate a worker and queues.
 	worker:              ^Worker,
 	room_name:           string,
 	hash:                string,
 	nick:                string,
 	sims:                map[string]^Peer_Sim,
-	next_view_id:        int, // monotonic; assigned to each new Peer_Sim.view_id
-	rx:                  map[string]^[dynamic]u8, // per-nick partial-line buffer
-	rx_batch:            [dynamic]Inbound, // reused drain buffer for poll
-	roster_gen:          u64, // last Roster_Snapshot generation reconciled
+	next_view_id:        int,
+	rx:                  map[string]^[dynamic]u8,
+	rx_batch:            [dynamic]Inbound,
+	roster_gen:          u64,
 	peer_count:          int,
 	status:              Status,
-	join_mode:           bool, // opened via --join-room (drives the alone hint)
-	warned_collision:    bool, // own nickname seen in the roster (warn once)
-	alone_elapsed:       f32, // join-mode seconds spent with 0 peers
+	join_mode:           bool,
+	warned_collision:    bool,
+	alone_elapsed:       f32,
 	alone_hint_shown:    bool,
-	last_synced_bpm:     int, // last bpm value reconciled with the shared doc (ours or adopted)
+	last_synced_bpm:     int,
 	last_synced_playing: bool,
 }
 
-// Playback settings shared through the room document.
 Transport_Msg :: struct {
 	bpm:     int,
 	playing: bool,
 }
 
-// Field names match the snapshot JSON keys.
 Snapshot_Msg :: struct {
 	t:    string,
 	w:    int,
 	h:    int,
 	grid: string,
 	tick: uint,
-	ink:  []Ink_Cell, // sparse user-edit seqs (seq > 0); omitted by old peers
+	ink:  []Ink_Cell,
 }
 
-// Create a room when join_hash is empty, otherwise join it. Print the hash
-// and join hint on success.
-//
-// Call before opening the window. Endpoint creation and discovery block the
-// caller.
 start :: proc(cli: Cli_Opts) -> (st: State, ok: bool) {
 	st.sims = make(map[string]^Peer_Sim)
 	st.rx = make(map[string]^[dynamic]u8)
@@ -132,9 +118,6 @@ start :: proc(cli: Cli_Opts) -> (st: State, ok: bool) {
 		return {}, false
 	}
 	st.pipe = pipe
-	// Borrowed accessors on the Rust handle — plain field reads, no event-loop
-	// round trip. Cloned here while we still own the pipe exclusively; after
-	// worker_start only the worker may touch it.
 	st.hash = clone_cstring(id(pipe))
 	st.room_name = clone_cstring(name(pipe))
 	st.nick = clone_cstring(nickname(pipe))
@@ -153,7 +136,6 @@ start :: proc(cli: Cli_Opts) -> (st: State, ok: bool) {
 	return st, true
 }
 
-// Drain the worker inbox on the render thread and ignore self-echoes.
 poll :: proc(st: ^State) {
 	if st.worker == nil {
 		return
@@ -169,7 +151,6 @@ poll :: proc(st: ^State) {
 	clear(&st.rx_batch)
 }
 
-// Apply complete lines and keep the trailing fragment for this sender.
 feed :: proc(st: ^State, nick: string, bytes: []u8) {
 	rxbuf, has := st.rx[nick]
 	if !has {
@@ -189,8 +170,6 @@ feed :: proc(st: ^State, nick: string, bytes: []u8) {
 	}
 }
 
-// Replace the sender’s display grid, ink and marks from a snapshot. Ignore
-// other message types.
 @(private = "file")
 apply :: proc(st: ^State, nick: string, line: string) {
 	msg: Snapshot_Msg
@@ -221,8 +200,6 @@ apply :: proc(st: ^State, nick: string, line: string) {
 	orca.preview_marks(sim.grid, sim.marks, sim.tick, 0)
 }
 
-// Reset peer seqs from a full sparse ink list (every seq > 0 on the sender).
-// Cells absent from ink become 0.
 apply_ink :: proc(sim: ^Peer_Sim, ink: []Ink_Cell) {
 	for &s in sim.seqs {
 		s = 0
@@ -237,7 +214,6 @@ apply_ink :: proc(sim: ^Peer_Sim, ink: []Ink_Cell) {
 	}
 }
 
-// Sparse list of every cell with seq > 0 (full set each snapshot / backfill).
 ink_from_seqs :: proc(
 	seqs: []u64,
 	width: int,
@@ -259,10 +235,6 @@ ink_from_seqs :: proc(
 	return ink[:]
 }
 
-// The highest edit sequence wins, including clears. With no edits, prefer a
-// nonempty local glyph and then the first nonempty remote.
-//
-// Supply remotes in stable order to keep that fallback deterministic.
 jam_pick :: proc(
 	local_glyph: u8,
 	local_seq: u64,
@@ -291,7 +263,6 @@ jam_pick :: proc(
 	if any_claim {
 		return best_glyph, best_tint
 	}
-	// No user claims: legacy jam overlay — local glyph, else remotes in order.
 	if local_glyph != orca.EMPTY_GLYPH {
 		return local_glyph, JAM_LOCAL
 	}
@@ -303,7 +274,6 @@ jam_pick :: proc(
 	return orca.EMPTY_GLYPH, JAM_LOCAL
 }
 
-// Broadcast our own grid. Skipped when nobody is in the room.
 send_own :: proc(st: ^State, grid: orca.Grid, tick: uint, seqs: []u64) {
 	if st.peer_count == 0 {
 		return
@@ -311,13 +281,10 @@ send_own :: proc(st: ^State, grid: orca.Grid, tick: uint, seqs: []u64) {
 	send_snapshot(st, "", grid, tick, seqs)
 }
 
-// Send a new peer the current grid. The mesh retains no history.
 send_own_to :: proc(st: ^State, to: string, grid: orca.Grid, tick: uint, seqs: []u64) {
 	send_snapshot(st, to, grid, tick, seqs)
 }
 
-// Return a heap-owned, newline-terminated snapshot or nil on encoding
-// failure. The worker may read it after the current frame ends.
 @(private = "file")
 build_snapshot :: proc(grid: orca.Grid, tick: uint, seqs: []u64) -> []u8 {
 	snap := Snapshot_Msg {
@@ -328,7 +295,6 @@ build_snapshot :: proc(grid: orca.Grid, tick: uint, seqs: []u64) -> []u8 {
 		tick = tick,
 		ink  = ink_from_seqs(seqs, grid.width, grid.height),
 	}
-	// json.marshal, never fmt: fmt treats '{' as a directive and mangles JSON.
 	data, err := json.marshal(snap, allocator = context.temp_allocator)
 	if err != nil {
 		return nil
@@ -339,7 +305,6 @@ build_snapshot :: proc(grid: orca.Grid, tick: uint, seqs: []u64) -> []u8 {
 	return line
 }
 
-// An empty recipient broadcasts to the room.
 @(private = "file")
 send_snapshot :: proc(st: ^State, to: string, grid: orca.Grid, tick: uint, seqs: []u64) {
 	if st.worker == nil {
@@ -352,8 +317,6 @@ send_snapshot :: proc(st: ^State, to: string, grid: orca.Grid, tick: uint, seqs:
 	worker_enqueue(st.worker, Send_Req{to = strings.clone(to), payload = line})
 }
 
-// Publish local playback settings if a room is open. Remember the values to
-// suppress echoes during reconciliation.
 share_transport :: proc(st: ^State, bpm: int, playing: bool) {
 	if st.worker == nil {
 		return
@@ -367,14 +330,12 @@ share_transport :: proc(st: ^State, bpm: int, playing: bool) {
 	worker_enqueue(st.worker, Merge_Req{json = merge})
 }
 
-// Return a heap-owned RFC 7386 merge document or "" on encoding failure.
 @(private = "file")
 build_transport_merge :: proc(bpm: int, playing: bool) -> string {
 	msg := Transport_Msg {
 		bpm     = bpm,
 		playing = playing,
 	}
-	// json.marshal, never fmt: fmt treats '{' as a directive and mangles JSON.
 	data, err := json.marshal(msg, allocator = context.temp_allocator)
 	if err != nil {
 		return ""
@@ -382,7 +343,6 @@ build_transport_merge :: proc(bpm: int, playing: bool) -> string {
 	return strings.clone(string(data))
 }
 
-// Only the nickname field of each roster entry is needed.
 @(private = "file")
 Fofoca_Roster_Entry :: struct {
 	nickname: string,
@@ -393,8 +353,6 @@ Fofoca_Roster :: struct {
 	peers: []Fofoca_Roster_Entry,
 }
 
-// Return ok=false for empty or malformed input. An unreadable roster cannot
-// establish that everyone left.
 parse_roster_nicks :: proc(
 	peers_json: string,
 	allocator := context.temp_allocator,
@@ -416,17 +374,13 @@ parse_roster_nicks :: proc(
 	return nicks, true
 }
 
-// Host actions requested by roster reconciliation. Status messages use the
-// caller’s allocator and appear in arrival order.
 Roster_Result :: struct {
 	statuses:    []string,
-	bpm:         Maybe(int), // adopt this bpm from the shared doc
-	playing:     Maybe(bool), // adopt this play state from the shared doc
-	flush_notes: bool, // remote paused us: silence sustained notes
+	bpm:         Maybe(int),
+	playing:     Maybe(bool),
+	flush_notes: bool,
 }
 
-// Reconcile each worker generation once. The alone timer assumes one fresh
-// roster per second.
 roster_tick :: proc(
 	st: ^State,
 	grid: orca.Grid,
@@ -440,8 +394,6 @@ roster_tick :: proc(
 ) -> (
 	res: Roster_Result,
 ) {
-	// Assign statuses before each return. Odin copies named results before
-	// deferred assignments run.
 	out := make([dynamic]string, allocator)
 
 	if st.worker == nil {
@@ -449,7 +401,6 @@ roster_tick :: proc(
 		return
 	}
 
-	// Consume any error the worker captured.
 	if msg := worker_take_error(st.worker); msg != "" {
 		defer delete(msg)
 		append(&out, fmt.aprintf("mesh: %s", msg, allocator = allocator))
@@ -468,8 +419,6 @@ roster_tick :: proc(
 	st.status = .Connected if st.peer_count > 0 else .Alone
 
 	peers, roster_ok := parse_roster_nicks(snap.peers_json, context.temp_allocator)
-	// Keep existing peers when a positive count contradicts an unreadable
-	// roster.
 	roster_usable := roster_ok && !(len(peers) == 0 && st.peer_count > 0)
 	if roster_usable {
 		seen := make(map[string]bool, allocator = context.temp_allocator)
@@ -480,8 +429,6 @@ roster_tick :: proc(
 				continue
 			}
 			seen[nick] = true
-			// A snapshot can create the replica first. Gate both the greeting and
-			// backfill on announced.
 			sim, exists := st.sims[nick]
 			if !exists {
 				sim = new_sim(st, nick, grid.width, grid.height)
@@ -503,8 +450,6 @@ roster_tick :: proc(
 		for nick in gone {
 			sim := st.sims[nick]
 			free_sim(sim)
-			// The two maps own separate key copies. Free dk last because nick
-			// aliases it.
 			if rk, rbuf := delete_key(&st.rx, nick); rbuf != nil {
 				delete(rbuf^)
 				free(rbuf)
@@ -530,7 +475,7 @@ roster_tick :: proc(
 
 	if st.join_mode && !st.alone_hint_shown {
 		if st.peer_count == 0 {
-			st.alone_elapsed += 1.0 // this block runs once per second
+			st.alone_elapsed += 1.0
 			if st.alone_elapsed >= 15.0 {
 				st.alone_hint_shown = true
 				append(
@@ -543,8 +488,6 @@ roster_tick :: proc(
 		}
 	}
 
-	// Adopt only changes that differ from both local and last synchronized
-	// values.
 	state_json := snap.state_json
 	if state_json != "" {
 		remote: Transport_Msg
@@ -554,7 +497,6 @@ roster_tick :: proc(
 			   allocator = context.temp_allocator,
 		   ) ==
 		   nil {
-			// Validate remote tempo here. Adoption bypasses the local clamp.
 			in_range := remote.bpm >= bpm_min && remote.bpm <= bpm_max
 			if in_range && remote.bpm != bpm && remote.bpm != st.last_synced_bpm {
 				st.last_synced_bpm = remote.bpm
@@ -580,10 +522,8 @@ roster_tick :: proc(
 	return
 }
 
-// Hash modulus for the host’s peer palette.
 TINT_COUNT :: 6
 
-// FNV-1a over the nickname → stable index into the host's tint palette.
 tint_from_name :: proc(name: string) -> int {
 	h: u64 = 14695981039346656037
 	for b in transmute([]u8)name {
@@ -616,7 +556,6 @@ free_sim :: proc(sim: ^Peer_Sim) {
 }
 
 shutdown :: proc(st: ^State) {
-	// Join the worker before releasing its queues or closing its pipe.
 	worker_stop(st.worker)
 	st.worker = nil
 	for f in st.rx_batch {
@@ -624,7 +563,6 @@ shutdown :: proc(st: ^State) {
 	}
 	delete(st.rx_batch)
 
-	// Free the cloned keys with their values; the maps are torn down next.
 	for nick, sim in st.sims {
 		free_sim(sim)
 		delete(nick)
@@ -640,7 +578,6 @@ shutdown :: proc(st: ^State) {
 	delete(st.hash)
 	delete(st.nick)
 	if st.pipe != nil {
-		// Rust waits for DEPARTURE_GRACE (750 ms) before closing.
 		close(st.pipe)
 	}
 	st^ = {}

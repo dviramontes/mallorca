@@ -26,7 +26,6 @@ defmodule MallorcaServerWeb.AdminLiveTest do
       "tick" => 1
     })
 
-    # a synchronous call flushes the route_snapshot cast so the cache is set
     RoomServer.info(code)
 
     {:ok, lv, html} = live(admin_conn(conn), ~p"/admin")

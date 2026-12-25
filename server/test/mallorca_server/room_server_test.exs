@@ -28,16 +28,13 @@ defmodule MallorcaServer.RoomServerTest do
   end
 
   test "roster reports host presence", %{code: code} do
-    # no host yet
     Rooms.join(code, spawn_player())
     assert_receive {:roster, _roster, false}
 
-    # attach a fake host process
     host = spawn_player()
     Rooms.attach_host(code, host)
     assert_receive {:roster, _roster, true}
 
-    # host dies -> back to offline
     Process.exit(host, :kill)
     assert_receive {:roster, _roster, false}
   end

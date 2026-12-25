@@ -1,9 +1,7 @@
-// A rectangular grid of glyphs with a byte-oriented .orca format.
 package core
 
 EMPTY_GLYPH :: u8('.')
 
-// orca-c rejects grids larger than 4096 in either dimension.
 MAX_DIM :: 4096
 
 Grid :: struct {
@@ -44,8 +42,6 @@ grid_set :: proc(grid: Grid, x, y: int, glyph: u8) {
 	grid.cells[y * grid.width + x] = glyph
 }
 
-// Preserve the top-left overlap and fill new cells with EMPTY_GLYPH. The
-// caller owns both grids.
 resize_grid :: proc(src: Grid, width, height: int, allocator := context.allocator) -> Grid {
 	dst := make_grid(width, height, allocator = allocator)
 	for y in 0 ..< min(height, src.height) {
@@ -64,7 +60,6 @@ Parse_Error :: enum {
 	Invalid_Char,
 }
 
-// Infer dimensions from printable ASCII rows. Reject unequal row lengths.
 parse_field :: proc(data: []u8, allocator := context.allocator) -> (grid: Grid, err: Parse_Error) {
 	width, height := 0, 0
 	line_start := 0
@@ -90,7 +85,6 @@ parse_field :: proc(data: []u8, allocator := context.allocator) -> (grid: Grid, 
 					return {}, .Too_Large
 				}
 			} else if !at_end && width > 0 {
-				// blank line in the middle of the grid
 				if i + 1 < len(data) {
 					return {}, .Not_A_Rectangle
 				}
@@ -113,7 +107,6 @@ parse_field :: proc(data: []u8, allocator := context.allocator) -> (grid: Grid, 
 				y += 1
 			}
 		case '\r':
-		// ignored
 		case ' ':
 			grid_set(grid, x, y, EMPTY_GLYPH)
 			x += 1
@@ -128,7 +121,6 @@ parse_field :: proc(data: []u8, allocator := context.allocator) -> (grid: Grid, 
 	return grid, .None
 }
 
-// Serialize a grid to .orca file bytes: one line per row, '\n' after each.
 serialize_field :: proc(grid: Grid, allocator := context.allocator) -> []u8 {
 	out := make([]u8, (grid.width + 1) * grid.height, allocator)
 	i := 0

@@ -54,7 +54,6 @@ defmodule MallorcaServerWeb.RoomLiveTest do
     assert render(lv) =~ "watching read-only"
   end
 
-  # Roster updates arrive via PubSub (async); retry briefly before asserting.
   defp eventually(fun, tries \\ 50) do
     cond do
       fun.() -> true

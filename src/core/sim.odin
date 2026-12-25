@@ -1,5 +1,3 @@
-// Orca-c simulation (sim.c). Uppercase operators run every tick. Lowercase
-// operators require a neighboring bang.
 package core
 
 GLYPH_COUNT :: 36
@@ -50,7 +48,7 @@ glyph_of :: proc(index: uint) -> u8 {
 }
 
 index_of :: proc(c_: u8) -> uint {
-	c := c_ & 0x7f // sim.c indexes `index_table[c & 0x7f]`
+	c := c_ & 0x7f
 	switch {
 	case c >= '0' && c <= '9':
 		return uint(c - '0')
@@ -70,8 +68,6 @@ glyph_lowered :: proc(g: u8) -> u8 {
 	return g | (1 << 5)
 }
 
-// Result takes the case of `caser` for letters; digits pass through.
-// Bit trick ported verbatim from sim.c.
 glyph_with_case :: proc(g, caser: u8) -> u8 {
 	CASE_BIT :: u8(1 << 5)
 	ALPHA_BIT :: u8(1 << 6)
@@ -81,21 +77,15 @@ glyph_with_case :: proc(g, caser: u8) -> u8 {
 @(rodata)
 NOTE_SEMIS := [7]u8{0, 2, 4, 5, 7, 9, 11}
 
-// Returns 255 if not a valid note glyph (A-Z a-z; lowercase = sharp).
 midi_note_number_of :: proc(g: u8) -> u8 {
 	sharp := (g & (1 << 5)) >> 5
 	up := g &~ u8(1 << 5)
 	if up < 'A' || up > 'Z' {
 		return 255
 	}
-	// C=0, D=1, ... A and B are equivalent to H and I.
 	deg := int('G' - 'B' + up - 'A') if up <= 'B' else int(up - 'C')
 	return u8(deg / 7 * 12 + int(NOTE_SEMIS[deg % 7])) + sharp
 }
-
-//-----------------//
-// SIM CONTEXT     //
-//-----------------//
 
 @(private = "file")
 Sim :: struct {
@@ -162,8 +152,6 @@ PARAM :: Mark{.Haste_Input}
 NONLOCKING :: Mark{.Lock}
 PROJECTED :: Mark{.Projected}
 
-// Ports lock operands by default. XOR with NONLOCKING cancels the lock bit,
-// as in sim.c.
 @(private = "file")
 port :: proc(s: ^Sim, y, x, dy, dx: int, flags: Mark) {
 	mark_rel(s, y, x, dy, dx, flags ~ {.Lock})
@@ -179,15 +167,10 @@ has_neighboring_bang :: proc(s: ^Sim, y, x: int) -> bool {
 	)
 }
 
-// LOWERCASE_REQUIRES_BANG / STOP_IF_NOT_BANGED in sim.c.
 @(private = "file")
 lowercase_requires_bang :: proc(s: ^Sim, y, x: int, ch: u8) -> bool {
 	return glyph_is_lowercase(ch) && !has_neighboring_bang(s, y, x)
 }
-
-//-----------//
-// OPERATORS //
-//-----------//
 
 @(private = "file")
 op_movement :: proc(s: ^Sim, y, x: int, ch: u8) {
@@ -244,7 +227,7 @@ op_midicc :: proc(s: ^Sim, y, x: int, ch: u8) {
 		Midi_CC_Event {
 			channel = u8(channel),
 			control = u8(index_of(control_g)),
-			value   = u8(index_of(value_g) * 127 / 35), // 0~35 -> 0~127
+			value   = u8(index_of(value_g) * 127 / 35),
 		},
 	)
 }
@@ -266,7 +249,6 @@ op_bang :: proc(s: ^Sim, y, x: int, ch: u8) {
 	s.cells[y * s.width + x] = '.'
 }
 
-// ':' (poly) and '%' (mono).
 @(private = "file")
 op_midi :: proc(s: ^Sim, y, x: int, ch: u8) {
 	for i in 1 ..< 6 {
@@ -291,13 +273,13 @@ op_midi :: proc(s: ^Sim, y, x: int, ch: u8) {
 	channel := min(index_of(channel_g), 15)
 	velocity: uint
 	if velocity_g == '.' {
-		velocity = 127 // unspecified velocity = full
+		velocity = 127
 	} else {
 		velocity = index_of(velocity_g)
 		if velocity == 0 {
-			return // zero-velocity note is a note-off; do nothing
+			return
 		}
-		velocity = min(velocity * 8 - 1, 127) // 1~16 -> 7~127
+		velocity = min(velocity * 8 - 1, 127)
 	}
 	port(s, y, x, 0, 0, OUT)
 	append(
@@ -383,7 +365,7 @@ op_midipb :: proc(s: ^Sim, y, x: int, ch: u8) {
 		s.events,
 		Midi_PB_Event {
 			channel = u8(channel),
-			msb     = u8(index_of(msb_g) * 127 / 35), // 0~35 -> 0~127
+			msb     = u8(index_of(msb_g) * 127 / 35),
 			lsb     = u8(index_of(lsb_g) * 127 / 35),
 		},
 	)
@@ -473,9 +455,9 @@ op_generator :: proc(s: ^Sim, y, x: int, ch: u8) {
 	out_x := int(index_of(peek(s, y, x, 0, -3)))
 	out_y := int(index_of(peek(s, y, x, 0, -2))) + 1
 	length := int(index_of(peek(s, y, x, 0, -1)))
-	port(s, y, x, 0, -3, IN + PARAM) // x
-	port(s, y, x, 0, -2, IN + PARAM) // y
-	port(s, y, x, 0, -1, IN + PARAM) // len
+	port(s, y, x, 0, -3, IN + PARAM)
+	port(s, y, x, 0, -2, IN + PARAM)
+	port(s, y, x, 0, -1, IN + PARAM)
 	for i in 0 ..< length {
 		port(s, y, x, 0, i + 1, IN)
 		port(s, y, x, out_y, out_x + i, OUT + NONLOCKING + PROJECTED)
@@ -627,9 +609,9 @@ op_query :: proc(s: ^Sim, y, x: int, ch: u8) {
 	in_y := int(index_of(peek(s, y, x, 0, -2)))
 	length := int(index_of(peek(s, y, x, 0, -1)))
 	out_x := 1 - length
-	port(s, y, x, 0, -3, IN + PARAM) // x
-	port(s, y, x, 0, -2, IN + PARAM) // y
-	port(s, y, x, 0, -1, IN + PARAM) // len
+	port(s, y, x, 0, -3, IN + PARAM)
+	port(s, y, x, 0, -2, IN + PARAM)
+	port(s, y, x, 0, -1, IN + PARAM)
 	for i in 0 ..< length {
 		port(s, y, x, in_y, in_x + i, IN)
 		port(s, y, x, 1, out_x + i, OUT)
@@ -661,7 +643,6 @@ op_random :: proc(s: ^Sim, y, x: int, ch: u8) {
 	} else {
 		lo, hi = b, a
 	}
-	// 32-bit shift_mult hash in size_t arithmetic, verbatim from sim.c.
 	key := (s.seed + uint(y * s.width + x)) ~ (s.tick << 16)
 	key = (key ~ 61) ~ (key >> 16)
 	key = key + (key << 3)
@@ -725,10 +706,8 @@ op_variable :: proc(s: ^Sim, y, x: int, ch: u8) {
 	left := peek(s, y, x, 0, -1)
 	right := peek(s, y, x, 0, 1)
 	if left != '.' {
-		// write
 		s.vars[index_of(left)] = right
 	} else if right != '.' {
-		// read
 		port(s, y, x, 1, 0, OUT)
 		poke(s, y, x, 1, 0, s.vars[index_of(right)])
 	}
@@ -741,8 +720,8 @@ op_teleport :: proc(s: ^Sim, y, x: int, ch: u8) {
 	}
 	out_x := int(index_of(peek(s, y, x, 0, -2)))
 	out_y := int(index_of(peek(s, y, x, 0, -1))) + 1
-	port(s, y, x, 0, -2, IN + PARAM) // x
-	port(s, y, x, 0, -1, IN + PARAM) // y
+	port(s, y, x, 0, -2, IN + PARAM)
+	port(s, y, x, 0, -1, IN + PARAM)
 	port(s, y, x, 0, 1, IN)
 	port(s, y, x, out_y, out_x, OUT + NONLOCKING)
 	poke_stunned(s, y, x, out_y, out_x, peek(s, y, x, 0, 1))
@@ -792,12 +771,6 @@ op_lerp :: proc(s: ^Sim, y, x: int, ch: u8) {
 	poke(s, y, x, 1, 0, glyph_with_case(glyph_of(uint(val + mod)), b))
 }
 
-//----------------//
-// RUN SIMULATION //
-//----------------//
-
-// Scan in row-major order, mutating grid.cells in place. Replace all marks
-// and events for this tick.
 run_tick :: proc(grid: Grid, marks: []Mark, tick, seed: uint, events: ^[dynamic]Event) {
 	assert(len(marks) == len(grid.cells))
 	clear_marks(marks)
@@ -891,10 +864,6 @@ run_tick :: proc(grid: Grid, marks: []Mark, tick, seed: uint, events: ^[dynamic]
 	}
 }
 
-// Compute marks without changing the live grid or emitting events.
-//
-// The caller reclaims scratch storage from `allocator`. With the default
-// temporary allocator, use free_all after the frame.
 preview_marks :: proc(
 	grid: Grid,
 	marks: []Mark,

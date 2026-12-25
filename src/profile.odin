@@ -1,7 +1,3 @@
-// Optional frame timing for -define:MALLORCA_PROFILE=true builds.
-//
-// The host timestamps MIDI at dispatch. Long frames can delay notes even
-// when average CPU usage is low. See docs/ffi-cost.md.
 package main
 
 import "base:intrinsics"
@@ -15,9 +11,7 @@ MALLORCA_PROFILE :: #config(MALLORCA_PROFILE, false)
 
 when MALLORCA_PROFILE {
 
-	// Four buckets per octave distinguish 60 Hz and 120 Hz frames with about
-	// 19% worst-case percentile error.
-	PROF_OCTAVES :: 32 // up to ~2^32 µs ≈ 71 minutes
+	PROF_OCTAVES :: 32
 	PROF_BUCKETS :: PROF_OCTAVES * 4
 
 	Prof_Hist :: struct {
@@ -27,28 +21,21 @@ when MALLORCA_PROFILE {
 		buckets:  [PROF_BUCKETS]u64,
 	}
 
-	// Frame time includes present() and the mesh spans below.
 	prof_frame: Prof_Hist
 	prof_poll: Prof_Hist
 	prof_roster: Prof_Hist
-	// Time snapshot preparation and enqueueing on the render thread.
 	prof_send: Prof_Hist
 
-	// One-shot startup spans (microseconds).
-	prof_open_us: u64 // p2p_open: fofoca_open + discovery
-	prof_init_us: u64 // process start -> k2.init returned (window on screen)
+	prof_open_us: u64
+	prof_init_us: u64
 
-	prof_boot: time.Tick // set first thing in main
+	prof_boot: time.Tick
 
-	// --profile-run=<seconds> starts playback, samples for a fixed interval,
-	// reports results and exits normally.
 	prof_run_seconds: f64
 	prof_run_start: time.Tick
 
-	// --profile-no-play keeps the clock paused during sampling.
 	prof_no_play: bool
 
-	// Keep timing types local to this file.
 	prof_now :: proc "contextless" () -> time.Tick {
 		return time.tick_now()
 	}
@@ -61,9 +48,6 @@ when MALLORCA_PROFILE {
 		return u64(max(i64(time.tick_since(t)), 0) / 1000)
 	}
 
-	// Bucket index for a microsecond value: octave*4 + the two bits below the
-	// leading one. Values under 4 get their own exact buckets (0..3); 4..7 are
-	// left unused so the formula needs no special case above that.
 	prof_bucket :: proc "contextless" (us: u64) -> int {
 		if us < 4 {
 			return int(us)
@@ -77,7 +61,6 @@ when MALLORCA_PROFILE {
 		return idx
 	}
 
-	// Upper bound of a bucket, used as the (conservative) percentile estimate.
 	prof_bucket_hi :: proc "contextless" (idx: int) -> u64 {
 		if idx < 4 {
 			return u64(idx)
@@ -87,8 +70,6 @@ when MALLORCA_PROFILE {
 		return ((4 + sub + 1) << (oct - 2)) - 1
 	}
 
-	// Skip startup frames so font baking and window setup do not dominate the
-	// steady-state maximum.
 	PROF_WARMUP_SECONDS :: 2.0
 
 	prof_warm :: proc "contextless" () -> bool {
@@ -108,7 +89,6 @@ when MALLORCA_PROFILE {
 		h.buckets[prof_bucket(us)] += 1
 	}
 
-	// Smallest bucket upper bound at or above the p-th percentile.
 	prof_pct :: proc "contextless" (h: ^Prof_Hist, p: f64) -> u64 {
 		if h.count == 0 {
 			return 0
@@ -127,8 +107,6 @@ when MALLORCA_PROFILE {
 		return h.max_us
 	}
 
-	// TSV on stdout. `prof` lines are histograms, `profv` lines are scalars;
-	// scripts/measure-ffi-cost.sh greps for both.
 	prof_dump :: proc() {
 		fmt.println("prof\tname\tcount\tmean_us\tp50_us\tp95_us\tp99_us\tmax_us")
 		prof_report("frame", &prof_frame)
@@ -161,8 +139,6 @@ when MALLORCA_PROFILE {
 		)
 	}
 
-	// Return true for a consumed profiling flag. Reject malformed values
-	// before the file parser sees them.
 	prof_parse_arg :: proc(arg: string) -> bool {
 		if arg == "--profile-no-play" {
 			prof_no_play = true

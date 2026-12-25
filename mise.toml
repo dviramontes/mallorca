@@ -1,5 +1,3 @@
-# Leave Rust to rustup. A mise Rust entry exports RUSTUP_TOOLCHAIN,
-# overriding the fofoca/rust-toolchain.toml pin used by CI.
 [tools]
 odin = "dev-2026-12"
 just = "latest"

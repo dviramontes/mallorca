@@ -41,7 +41,6 @@ defmodule MallorcaServer.HostConnTest do
   test "welcome lists players already in the room, keyed by pid" do
     code = Rooms.gen_code()
 
-    # The welcome roster must include players who arrived before the host.
     player = spawn(fn -> Process.sleep(:infinity) end)
     %{pid: id, name: name} = Rooms.join(code, player)
 

@@ -90,7 +90,6 @@ test_argument_hints :: proc(t: ^testing.T) {
 				fmt.tprintf("wanted %q, got %q", c.want, hint),
 			)
 		}
-		// Inspection must not advance or rewrite the sketch.
 		testing.expect_value(t, string(orca.serialize_field(grid, context.temp_allocator)), c.text)
 	}
 }

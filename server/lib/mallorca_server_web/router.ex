@@ -30,7 +30,6 @@ defmodule MallorcaServerWeb.Router do
   scope "/", MallorcaServerWeb do
     pipe_through :browser
 
-    # Legacy host links include a code that RoomLive ignores.
     live "/", RoomLive
     live "/room/:code", RoomLive
   end
@@ -41,14 +40,7 @@ defmodule MallorcaServerWeb.Router do
     live "/", AdminLive
   end
 
-  # Other scopes may use custom stacks.
-  # scope "/api", MallorcaServerWeb do
-  #   pipe_through :api
-  # end
-
-  # Enable LiveDashboard in development
   if Application.compile_env(:mallorca_server, :dev_routes) do
-    # Restrict production access to authenticated admins over TLS.
     import Phoenix.LiveDashboard.Router
 
     scope "/dev" do

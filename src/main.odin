@@ -1,8 +1,6 @@
-// Native editor and simulation host.
 package main
 
-
-import k2 "../karl2d" // macOS-only for now; gate with #+build when porting
+import k2 "../karl2d"
 import orca "core"
 import "core:fmt"
 import "core:math"
@@ -15,49 +13,33 @@ import NS "core:sys/darwin/Foundation"
 import "p2p"
 
 FONT_DATA :: #load("../assets/JetBrainsMono-Regular.ttf")
-// Italic face for the hover readout.
 FONT_ITALIC_DATA :: #load("../assets/JetBrainsMono-Italic.ttf")
 
-// Initial window size only. Layout determines subsequent glyph sizes.
 INITIAL_FONT_SIZE :: 32
 
-// Zoom multiplies the fitted cell size.
 ZOOM_STEP :: f32(0.1)
 ZOOM_MIN :: f32(0.5)
 ZOOM_MAX :: f32(3.0)
 
-// Play and audition border.
 BORDER_INSET :: 10
 BORDER_THICKNESS :: 3
 
-// Content inset from window edges; leaves room for the border.
 MARGIN :: 24
 
-// JetBrains Mono has an advance of exactly 0.6 em; 1.15 em line height
-// keeps the glyphs filling most of the cell.
 ADVANCE_EM :: 0.6
 LINE_EM :: 1.15
 
 RULER_SPACING :: 8
 
-// Duration of each half of the cursor blink cycle.
 BLINK_INTERVAL :: 0.53
 
-// Status text size relative to the grid font.
 STATUS_SCALE :: 0.6
 
-// Use the width fit for HUD text. The final grid size depends on the height
-// left after reserving the HUD.
 status_font :: proc(grid: orca.Grid) -> f32 {
 	width_fit := (f32(k2.get_screen_width()) - MARGIN * 2) / f32(grid.width) / ADVANCE_EM
 	return width_fit * STATUS_SCALE
 }
 
-// Rows count up from the bottom. Row 1 holds status, row 2 shares the
-// legend and hints, and row 3 holds room details.
-//
-// Reserve row 2 even without a hint to keep the grid stable as the pointer
-// moves.
 status_rows :: proc(app: ^App) -> int {
 	return 3 if app.p2p_active else 2
 }
@@ -66,51 +48,44 @@ status_band :: proc(app: ^App, hud: f32) -> f32 {
 	return f32(status_rows(app)) * hud * LINE_EM + MARGIN
 }
 
-// Baseline y of HUD row `row`, counting 1 from the bottom.
 status_row_y :: proc(hud: f32, row: int) -> f32 {
 	return f32(k2.get_screen_height()) - f32(row) * hud * LINE_EM - MARGIN
 }
 
-// Orca-ish theme.
 BG :: k2.Color{0x17, 0x17, 0x17, 0xff}
 FG :: k2.Color{0xf0, 0xf0, 0xf0, 0xff}
 DIM :: k2.Color{0x50, 0x50, 0x50, 0xff}
 RULER :: k2.Color{0x88, 0x88, 0x88, 0xff}
 STATUS :: k2.Color{0xb0, 0xb0, 0xb0, 0xff}
-SECONDARY :: k2.Color{0xe3, 0x7f, 0x9a, 0xff} // pink; matches web text-secondary
-ARGUMENT_HINT :: k2.Color{0xff, 0xbe, 0x5a, 0xff} // amber; distinguishes argument help
+SECONDARY :: k2.Color{0xe3, 0x7f, 0x9a, 0xff}
+ARGUMENT_HINT :: k2.Color{0xff, 0xbe, 0x5a, 0xff}
 CURSOR_BG :: SECONDARY
 CURSOR_FG :: k2.Color{0x17, 0x17, 0x17, 0xff}
 
-// Mark highlighting (per-tick sim scratch, see core/marks.odin).
-OUTPUT_BG :: k2.Color{0xf0, 0xf0, 0xf0, 0xff} // freshly written cells, inverted
+OUTPUT_BG :: k2.Color{0xf0, 0xf0, 0xf0, 0xff}
 OUTPUT_FG :: k2.Color{0x17, 0x17, 0x17, 0xff}
-INPUT :: k2.Color{0x6b, 0xd9, 0xd9, 0xff} // cyan-ish: operand cells
-HASTE :: k2.Color{0x3f, 0x9d, 0x9d, 0xff} // darker cyan: hasted operands
-LOCKED :: k2.Color{0x70, 0x70, 0x70, 0xff} // comment/data cells
-PROJECTED :: k2.Color{224, 191, 100, 230} // Orca yellow at 90% alpha
+INPUT :: k2.Color{0x6b, 0xd9, 0xd9, 0xff}
+HASTE :: k2.Color{0x3f, 0x9d, 0x9d, 0xff}
+LOCKED :: k2.Color{0x70, 0x70, 0x70, 0xff}
+PROJECTED :: k2.Color{224, 191, 100, 230}
 PROJECTED_BORDER_THICKNESS :: f32(2)
 
-PLAY_BORDER :: k2.Color{0x5d, 0xd0, 0x5d, 0xff} // green frame while playing
+PLAY_BORDER :: k2.Color{0x5d, 0xd0, 0x5d, 0xff}
 
-// Connection indicator.
-CONN_OK :: k2.Color{0x3c, 0xb0, 0x43, 0xff} // connected: green
-CONN_BAD :: k2.Color{0xc0, 0x3a, 0x3a, 0xff} // disconnected: red
-CONN_WAIT :: k2.Color{0xc8, 0x9b, 0x3c, 0xff} // connecting: amber
-SELECT :: k2.Color{0x2c, 0x3e, 0x63, 0xff} // muted blue behind selected cells
+CONN_OK :: k2.Color{0x3c, 0xb0, 0x43, 0xff}
+CONN_BAD :: k2.Color{0xc0, 0x3a, 0x3a, 0xff}
+CONN_WAIT :: k2.Color{0xc8, 0x9b, 0x3c, 0xff}
+SELECT :: k2.Color{0x2c, 0x3e, 0x63, 0xff}
 
-// Peer colors stay stable across joins because the palette index depends on
-// the nickname.
 REMOTE_TINTS :: [?]k2.Color {
-	{0xe6, 0x9a, 0x4c, 0xff}, // orange
-	{0xa7, 0x8b, 0xde, 0xff}, // violet
-	{0x6c, 0xc2, 0x77, 0xff}, // green
-	{0xe0, 0x78, 0xa8, 0xff}, // pink
-	{0xd9, 0xc0, 0x4a, 0xff}, // gold
-	{0xd6, 0x6b, 0x5e, 0xff}, // coral
+	{0xe6, 0x9a, 0x4c, 0xff},
+	{0xa7, 0x8b, 0xde, 0xff},
+	{0x6c, 0xc2, 0x77, 0xff},
+	{0xe0, 0x78, 0xa8, 0xff},
+	{0xd9, 0xc0, 0x4a, 0xff},
+	{0xd6, 0x6b, 0x5e, 0xff},
 }
 
-// The palette length must match the hash modulus.
 #assert(len(REMOTE_TINTS) == p2p.TINT_COUNT)
 
 DEFAULT_W :: 57
@@ -128,64 +103,52 @@ App :: struct {
 	autosave_elapsed: f32,
 	cursor_x:     int,
 	cursor_y:     int,
-	status_msg:   string, // transient message shown in the status bar
+	status_msg:   string,
 	status_timer: f32,
 	repeat:       [len(REPEAT_KEYS)]f32,
-	insert_mode:  bool, // typing advances the cursor when true
-	audition:     bool, // Enter held: sounding the middle-C audition tone
-	debug:        bool, // --debug: log edit/selection/clipboard activity
-	show_guide:   bool, // Ctrl/Cmd+G operator overview
-	zoom:         f32, // Ctrl/Cmd +/- grid display scale
+	insert_mode:  bool,
+	audition:     bool,
+	debug:        bool,
+	show_guide:   bool,
+	zoom:         f32,
 
-	// Movement and typing reset the blink phase to visible.
 	blink:        f32,
 	blink_x:      int,
 	blink_y:      int,
 
-	// Selection extends from the anchor to the cursor.
 	sel_active:   bool,
 	sel_x:        int,
 	sel_y:        int,
 
-	// Clipboard: a rectangular block of glyphs (heap-owned).
 	clip_cells:   []u8,
 	clip_w:       int,
 	clip_h:       int,
 
-	// Undo history: full grid + cursor snapshots, pushed before each edit.
 	undo:         [dynamic]Undo_Snapshot,
 
-	// Simulation state.
 	marks:        []orca.Mark,
-	events:       [dynamic]orca.Event, // produced each tick, dispatched by the host
+	events:       [dynamic]orca.Event,
 	tick:         uint,
 	bpm:          int,
 	playing:      bool,
-	accum:        f32, // elapsed seconds not yet consumed by ticks
-	dirty:        bool, // grid edited while paused; marks need a preview
+	accum:        f32,
+	dirty:        bool,
 
-	// MIDI output.
 	midi:         Midi,
-	sus:          [dynamic]Sus_Note, // notes awaiting their note-off
-	udp:          Udp_Output, // ';' events -> Pilot on localhost:49161
+	sus:          [dynamic]Sus_Note,
+	udp:          Udp_Output,
 
-	// Serverless room and remote snapshots.
 	p2p:          p2p.State,
 	p2p_active:   bool,
-	// Relay host and browser simulations.
 	host:         Host_State,
 	host_active:  bool,
 
-	// Each cell stores the edit sequence at its last local edit. Zero means
-	// untouched.
 	edit_seqs:    []u64,
 	edit_seq:     u64,
 
-	// HOST_VIEW selects the editable grid. Remote views are read-only.
 	view_tint:    int,
 }
 
-// A grid + cursor snapshot for undo. Owns its own copy of the cells.
 Undo_Snapshot :: struct {
 	cells:    []u8,
 	width:    int,
@@ -194,22 +157,18 @@ Undo_Snapshot :: struct {
 	cursor_y: int,
 }
 
-// Cap on retained undo steps; oldest are dropped past this.
 UNDO_MAX :: 128
 
-// Count down in VM frames to follow tempo changes.
 Sus_Note :: struct {
 	channel: u8,
-	note:    u8, // final MIDI note number, 0-127
+	note:    u8,
 	frames:  int,
 }
 
-// Orca-c advances four VM frames per beat.
 frame_seconds :: proc(bpm: int) -> f32 {
 	return 60.0 / f32(bpm) / 4.0
 }
 
-// Default p2p nickname when --nick isn't given: $USER-<4 lowercase hex>.
 @(private = "file")
 default_nick :: proc() -> string {
 	user := os.get_env("USER", context.temp_allocator)
@@ -224,7 +183,6 @@ default_nick :: proc() -> string {
 	return fmt.tprintf("%s-%s", user, string(suffix[:]))
 }
 
-// An empty file names a new sketch. Only the editor chooses its dimensions.
 sketch_grid :: proc(data: []u8) -> (orca.Grid, orca.Parse_Error) {
 	grid, err := orca.parse_field(data)
 	if err == .No_Rows {
@@ -239,10 +197,7 @@ main :: proc() {
 	}
 	app: App
 
-	// The first positional argument is the patch path. Flags may appear in any
-	// order.
 	debug := false
-	// Relay transport (net.odin, docs/m6-network-protocol.md).
 	net_spike := false
 	net_host := false
 	headless := false
@@ -254,7 +209,6 @@ main :: proc() {
 	nick_set := false
 
 	for arg in os.args[1:] {
-		// Only instrumented builds recognize the profiling flags.
 		when MALLORCA_PROFILE {
 			if prof_parse_arg(arg) {
 				continue
@@ -313,7 +267,6 @@ main :: proc() {
 		os.exit(1)
 	}
 	p2p_requested := has_create || has_join
-	// A view ID belongs to one transport and cannot address both rosters.
 	if net_host && p2p_requested {
 		fmt.eprintln("mallorca: --net-host and --create-room/--join-room are mutually exclusive")
 		os.exit(1)
@@ -321,7 +274,6 @@ main :: proc() {
 	if room != "" && !net_host {
 		fmt.eprintln("mallorca: --room has no effect without --net-host (running as local client)")
 	}
-	// The headless spike and the headless host never open a window.
 	if net_spike {
 		run_net_spike()
 		return
@@ -340,7 +292,6 @@ main :: proc() {
 
 	app.debug = debug
 
-	// The relay host can keep editing locally if the connection fails.
 	if net_host {
 		st, ok := host_connect(room)
 		app.host = st
@@ -400,7 +351,7 @@ main :: proc() {
 	app.edit_seqs = make([]u64, len(app.grid.cells))
 	app.bpm = DEFAULT_BPM
 	app.zoom = 1
-	app.dirty = true // preview marks for the freshly loaded grid
+	app.dirty = true
 	app.midi = midi_init(debug)
 	app.udp = udp_init(debug)
 
@@ -430,27 +381,22 @@ main :: proc() {
 		int(math.ceil(f32(2 * INITIAL_FONT_SIZE * STATUS_SCALE * LINE_EM + MARGIN)))
 	k2.init(window_w, window_h, "mallorca", {window_mode = .Windowed_Resizable})
 	defer k2.shutdown()
-	// AppKit has created NSApplication by this point.
 	set_dock_icon()
 	setup_menu_bar()
 	when MALLORCA_PROFILE {
 		prof_init_us = prof_us_since(prof_boot)
-		// Exclude discovery and window setup from the sampling interval.
 		prof_run_start = prof_now()
 		if prof_run_seconds > 0 && !prof_no_play && !app.playing {
 			toggle_play(&app)
 		}
 	}
 
-	// Bake glyphs at the current display size.
 	font := k2.load_dynamic_font_from_bytes(FONT_DATA)
 	defer k2.destroy_font(font)
-	// karl2d cannot shear upright glyphs.
 	font_italic := k2.load_dynamic_font_from_bytes(FONT_ITALIC_DATA)
 	defer k2.destroy_font(font_italic)
 
 	for {
-		// Drain AppKit and GL temporaries each frame to bound idle memory use.
 		pool := NS.AutoreleasePool.alloc()->init()
 		when MALLORCA_PROFILE {
 			t_frame := prof_now()
@@ -465,13 +411,13 @@ main :: proc() {
 		if !quit {
 			handle_input(&app)
 			if app.host_active {
-				host_poll(&app.host) // apply remote edits/joins before ticking
+				host_poll(&app.host)
 			}
 			if app.p2p_active {
 				when MALLORCA_PROFILE {
 					t_poll := prof_now()
 				}
-				p2p.poll(&app.p2p) // apply remote snapshots before ticking
+				p2p.poll(&app.p2p)
 				when MALLORCA_PROFILE {
 					prof_record(&prof_poll, prof_since(t_poll))
 					t_roster := prof_now()
@@ -492,7 +438,6 @@ main :: proc() {
 				when MALLORCA_PROFILE {
 					prof_record(&prof_roster, prof_since(t_roster))
 				}
-				// If the peer we were viewing left, fall back to our grid.
 				if _, still_there := viewed_sim(&app); app.view_tint != HOST_VIEW && !still_there {
 					app.view_tint = HOST_VIEW
 				}
@@ -502,7 +447,6 @@ main :: proc() {
 			update_blink(&app)
 			tick_status(&app)
 
-			// Fit the displayed grid. Remote dimensions can differ from ours.
 			view, has_view := viewed_sim(&app)
 			disp := view.grid if has_view else app.grid
 			hud := status_font(disp)
@@ -512,7 +456,6 @@ main :: proc() {
 			if has_view {
 				draw_grid(view.grid, view.marks, font, layout, remote_tint(view.tint))
 			} else {
-				// Jam canvas: LWW compose of our grid + every remote peer.
 				draw_selection(&app, layout)
 				if app.p2p_active && len(app.p2p.sims) > 0 {
 					draw_jam_grid(&app, font, layout)
@@ -543,13 +486,12 @@ main :: proc() {
 
 		pool->drain()
 		when MALLORCA_PROFILE {
-			// Only completed frames; the quitting iteration skips the body.
 			if !quit {
 				prof_record(&prof_frame, prof_since(t_frame))
 			}
 		}
 		if quit {
-			flush_notes(&app.midi, &app.sus) // silence any sustained notes before exit
+			flush_notes(&app.midi, &app.sus)
 			break
 		}
 	}
@@ -559,17 +501,12 @@ main :: proc() {
 	}
 }
 
-//-------//
-// INPUT //
-//-------//
-
 REPEAT_KEYS :: [?]k2.Keyboard_Key{.Left, .Right, .Up, .Down, .Backspace}
 REPEAT_DELAY :: 0.35
 REPEAT_RATE :: 0.05
 AUDITION_NOTE :: u8(60)
 
 ctrl_held :: proc() -> bool {
-	// Accept Cmd on macOS as well as Ctrl.
 	return(
 		k2.key_is_held(.Left_Control) ||
 		k2.key_is_held(.Right_Control) ||
@@ -582,7 +519,6 @@ shift_held :: proc() -> bool {
 	return k2.key_is_held(.Left_Shift) || k2.key_is_held(.Right_Shift)
 }
 
-// Fires on key press, then repeats while held. `slot` indexes REPEAT_KEYS.
 key_repeats :: proc(app: ^App, slot: int, key: k2.Keyboard_Key) -> bool {
 	if k2.key_went_down(key) {
 		app.repeat[slot] = 0
@@ -600,11 +536,10 @@ key_repeats :: proc(app: ^App, slot: int, key: k2.Keyboard_Key) -> bool {
 	return false
 }
 
-// US keyboard symbols, including shifted I/O operators.
 Glyph_Key :: struct {
 	key:     k2.Keyboard_Key,
-	base:    u8, // 0 = no glyph without shift
-	shifted: u8, // 0 = no glyph with shift
+	base:    u8,
+	shifted: u8,
 }
 
 GLYPH_KEYS :: [?]Glyph_Key {
@@ -625,7 +560,6 @@ GLYPH_KEYS :: [?]Glyph_Key {
 }
 
 handle_input :: proc(app: ^App) {
-	// The modal guide consumes input in every view.
 	if ctrl_held() && k2.key_went_down(.G) {
 		app.show_guide = !app.show_guide
 		if app.show_guide && app.audition {
@@ -641,7 +575,6 @@ handle_input :: proc(app: ^App) {
 		return
 	}
 
-	// Audition middle C independently of playback.
 	held := k2.key_is_held(.Enter)
 	if held && !app.audition {
 		midi_note_on(&app.midi, 0, AUDITION_NOTE, 100)
@@ -651,12 +584,10 @@ handle_input :: proc(app: ^App) {
 		app.audition = false
 	}
 
-	// Cycle views before enforcing read-only input.
 	if (app.p2p_active || app.host_active) && k2.key_went_down(.Backtick) {
 		cycle_view(app, -1 if shift_held() else +1)
 	}
 
-	// Remote views still allow playback control.
 	if _, viewing := viewed_sim(app); viewing {
 		if k2.key_went_down(.Space) {
 			toggle_play(app)
@@ -664,7 +595,6 @@ handle_input :: proc(app: ^App) {
 		return
 	}
 
-	// Consume shortcuts before movement or glyph entry.
 	if ctrl_held() {
 		handle_shortcuts(app)
 		return
@@ -678,8 +608,6 @@ handle_input :: proc(app: ^App) {
 		click_cell(app, layout, k2.get_mouse_position())
 	}
 
-	// Cursor movement (with key repeat). Shift extends the selection;
-	// an unshifted move collapses it.
 	mdx, mdy := 0, 0
 	if key_repeats(app, 0, .Left) {mdx -= 1}
 	if key_repeats(app, 1, .Right) {mdx += 1}
@@ -695,19 +623,16 @@ handle_input :: proc(app: ^App) {
 		app.cursor_y = clamp(app.cursor_y + mdy, 0, app.grid.height - 1)
 	}
 
-	// BPM adjust: '<' / '>' (Shift+Comma / Shift+Period).
 	if shift {
 		if k2.key_went_down(.Comma) {adjust_bpm(app, -1)}
 		if k2.key_went_down(.Period) {adjust_bpm(app, +1)}
 	}
 
-	// Insert-mode toggle.
 	if k2.key_went_down(.Tab) {
 		app.insert_mode = !app.insert_mode
 		set_status(app, fmt.aprintf("insert %s", "on" if app.insert_mode else "off"))
 	}
 
-	// Only Backspace moves left in insert mode. Shift+Period controls tempo.
 	if key_repeats(app, 4, .Backspace) {
 		if app.insert_mode {
 			app.cursor_x = max(app.cursor_x - 1, 0)
@@ -718,13 +643,10 @@ handle_input :: proc(app: ^App) {
 		clear_cell(app)
 	}
 
-	// Play/pause.
 	if k2.key_went_down(.Space) {
 		toggle_play(app)
 	}
 
-	// Letters: unshifted lowercase (on-bang ops), shifted uppercase
-	// (every-frame ops). Keyboard_Key values match ASCII uppercase.
 	for key in k2.Keyboard_Key.A ..= k2.Keyboard_Key.Z {
 		if k2.key_went_down(key) {
 			glyph := u8(key)
@@ -735,7 +657,6 @@ handle_input :: proc(app: ^App) {
 		}
 	}
 
-	// Digits and symbols.
 	for gk in GLYPH_KEYS {
 		if k2.key_went_down(gk.key) {
 			glyph := gk.shifted if shift else gk.base
@@ -746,9 +667,7 @@ handle_input :: proc(app: ^App) {
 	}
 }
 
-// Ctrl/Cmd chords. Ctrl+arrows resize the grid; the rest are single keys.
 handle_shortcuts :: proc(app: ^App) {
-	// Equal covers both the main keyboard plus chord and its unshifted alias.
 	if k2.key_went_down(.Equal) {adjust_zoom(app, +ZOOM_STEP)}
 	if k2.key_went_down(.Minus) {adjust_zoom(app, -ZOOM_STEP)}
 	if k2.key_went_down(.Left) {resize_grid_by(app, -1, 0)}
@@ -757,7 +676,6 @@ handle_shortcuts :: proc(app: ^App) {
 	if k2.key_went_down(.Down) {resize_grid_by(app, 0, +1)}
 	if k2.key_went_down(.S) {save(app)}
 	if k2.key_went_down(.F) {
-		// A manual step ends the previous notes regardless of their duration.
 		flush_notes(&app.midi, &app.sus)
 		step_tick(app)
 	}
@@ -777,12 +695,11 @@ adjust_zoom :: proc(app: ^App, delta: f32) {
 	set_status(app, fmt.aprintf("zoom %.0f%%", app.zoom * 100))
 }
 
-// Toggle playback of the shared clock (drives our grid and every remote sim).
 toggle_play :: proc(app: ^App) {
 	app.playing = !app.playing
 	app.accum = 0
 	if !app.playing {
-		flush_notes(&app.midi, &app.sus) // don't leave notes hanging when stopping
+		flush_notes(&app.midi, &app.sus)
 	}
 	if app.p2p_active {
 		p2p.share_transport(&app.p2p, app.bpm, app.playing)
@@ -790,13 +707,8 @@ toggle_play :: proc(app: ^App) {
 	set_status(app, fmt.aprintf("%s", "playing" if app.playing else "paused"))
 }
 
-//--------------//
-// REMOTE VIEWS //
-//--------------//
-
 HOST_VIEW :: -1
 
-// Render data common to relay simulations and mesh snapshots.
 Remote_View :: struct {
 	grid:  orca.Grid,
 	marks: []orca.Mark,
@@ -805,13 +717,10 @@ Remote_View :: struct {
 	tick:  uint,
 }
 
-// Returns ok=false for the local view or a peer that has left.
 viewed_sim :: proc(app: ^App) -> (view: Remote_View, ok: bool) {
 	if app.view_tint == HOST_VIEW {
 		return
 	}
-	// The relay uses tint as the lookup key. Mesh peers have separate view
-	// IDs.
 	if app.host_active {
 		for _, sim in app.host.sims {
 			if sim.tint == app.view_tint {
@@ -830,19 +739,15 @@ viewed_sim :: proc(app: ^App) -> (view: Remote_View, ok: bool) {
 	return
 }
 
-// Per-player glyph color from REMOTE_TINTS (index = hash of nickname).
 remote_tint :: proc(tint: int) -> k2.Color {
-	tints := REMOTE_TINTS // a constant array can't be indexed by a variable
+	tints := REMOTE_TINTS
 	return tints[tint %% len(tints)]
 }
 
-// Cycle through local and remote grids with wraparound.
 cycle_view :: proc(app: ^App, dir: int) {
 	if !app.p2p_active && !app.host_active {
 		return
 	}
-	// Ordered participant list: HOST_VIEW first, then remote view_ids ascending
-	// (assigned monotonically on join).
 	ids := make([dynamic]int, context.temp_allocator)
 	append(&ids, HOST_VIEW)
 	if app.host_active {
@@ -873,7 +778,6 @@ cycle_view :: proc(app: ^App, dir: int) {
 	}
 }
 
-// Stamp one cell with the next edit generation (jam LWW ink).
 touch_edit_seq :: proc(app: ^App, x, y: int) {
 	if x < 0 || y < 0 || x >= app.grid.width || y >= app.grid.height {
 		return
@@ -885,8 +789,6 @@ touch_edit_seq :: proc(app: ^App, x, y: int) {
 	app.edit_seqs[y * app.grid.width + x] = app.edit_seq
 }
 
-// Rebuild edit_seqs for a new grid size, copying the overlapping region from
-// the previous buffer (same convention as orca.resize_grid).
 resize_edit_seqs :: proc(app: ^App, old_w, old_h: int) {
 	old := app.edit_seqs
 	app.edit_seqs = make([]u64, len(app.grid.cells))
@@ -905,8 +807,6 @@ resize_edit_seqs :: proc(app: ^App, old_w, old_h: int) {
 	delete(old)
 }
 
-// Write a glyph at the cursor, collapsing any selection. In insert mode
-// the cursor then advances east (stopping at the right edge).
 put_glyph :: proc(app: ^App, glyph: u8) {
 	push_undo(app)
 	orca.grid_set(app.grid, app.cursor_x, app.cursor_y, glyph)
@@ -918,8 +818,6 @@ put_glyph :: proc(app: ^App, glyph: u8) {
 	}
 }
 
-// Clear the active selection if there is one, otherwise the single cursor
-// cell. (Backspace/Delete/'.' all route here.)
 clear_cell :: proc(app: ^App) {
 	push_undo(app)
 	x0, y0, x1, y1 := selection_rect(app)
@@ -940,11 +838,6 @@ adjust_bpm :: proc(app: ^App, d: int) {
 	set_status(app, fmt.aprintf("%d bpm", app.bpm))
 }
 
-//-----------//
-// SELECTION //
-//-----------//
-
-// Start a selection anchored at the cursor if one isn't already active.
 begin_selection :: proc(app: ^App) {
 	if !app.sel_active {
 		app.sel_active = true
@@ -956,8 +849,6 @@ begin_selection :: proc(app: ^App) {
 	}
 }
 
-// The selected rectangle in grid coordinates. An inactive selection is the
-// single cursor cell, so copy/cut always have something to act on.
 selection_rect :: proc(app: ^App) -> (x0, y0, x1, y1: int) {
 	if !app.sel_active {
 		return app.cursor_x, app.cursor_y, app.cursor_x, app.cursor_y
@@ -986,7 +877,6 @@ copy_selection :: proc(app: ^App) {
 			app.clip_cells[y * w + x] = orca.grid_get(app.grid, x0 + x, y0 + y)
 		}
 	}
-	// Mirror the selection so other applications can paste it.
 	system_clipboard_write(clip_to_text(app, context.temp_allocator))
 	if app.debug {
 		fmt.eprintfln(
@@ -1019,7 +909,6 @@ cut_selection :: proc(app: ^App) {
 	set_status(app, fmt.aprintf("cut %dx%d", app.clip_w, app.clip_h))
 }
 
-// Serialize the internal clipboard block to text, rows joined by '\n'.
 clip_to_text :: proc(app: ^App, allocator := context.allocator) -> string {
 	b: strings.Builder
 	strings.builder_init(&b, allocator)
@@ -1032,8 +921,6 @@ clip_to_text :: proc(app: ^App, allocator := context.allocator) -> string {
 	return strings.to_string(b)
 }
 
-// Use the internal block only when the system pasteboard has no usable
-// text.
 paste_clip :: proc(app: ^App) {
 	if text, ok := system_clipboard_read(context.temp_allocator); ok {
 		if app.debug {
@@ -1069,14 +956,11 @@ paste_clip :: proc(app: ^App) {
 			touch_edit_seq(app, gx, gy)
 		}
 	}
-	app.sel_active = false // drop the highlight so the paste is visible
+	app.sel_active = false
 	app.dirty = true
 	set_status(app, fmt.aprintf("pasted %dx%d", app.clip_w, app.clip_h))
 }
 
-// Paste free-form text at the cursor: '\n' starts a new row (back at the
-// cursor column), '\r' is ignored, non-printable bytes become empty cells.
-// Cells past the grid edge are dropped (grid_set clips).
 paste_text :: proc(app: ^App, text: string) {
 	push_undo(app)
 	x, y := app.cursor_x, app.cursor_y
@@ -1088,7 +972,6 @@ paste_text :: proc(app: ^App, text: string) {
 			x = app.cursor_x
 			lines += 1
 		case '\r':
-		// ignored
 		case:
 			glyph := c if c >= '!' && c <= '~' else orca.EMPTY_GLYPH
 			orca.grid_set(app.grid, x, y, glyph)
@@ -1101,8 +984,6 @@ paste_text :: proc(app: ^App, text: string) {
 	set_status(app, fmt.aprintf("pasted %d line%s", lines, "" if lines == 1 else "s"))
 }
 
-// Reallocate the grid (and mark buffer), preserving the overlapping
-// top-left content and clamping the cursor into the new bounds.
 resize_grid_by :: proc(app: ^App, dw, dh: int) {
 	nw := clamp(app.grid.width + dw, 1, orca.MAX_DIM)
 	nh := clamp(app.grid.height + dh, 1, orca.MAX_DIM)
@@ -1124,11 +1005,6 @@ resize_grid_by :: proc(app: ^App, dw, dh: int) {
 	set_status(app, fmt.aprintf("%dx%d", nw, nh))
 }
 
-//------//
-// UNDO //
-//------//
-
-// Each call records one undo step. Callers decide which edits to group.
 push_undo :: proc(app: ^App) {
 	snap := Undo_Snapshot {
 		cells    = make([]u8, len(app.grid.cells)),
@@ -1145,8 +1021,6 @@ push_undo :: proc(app: ^App) {
 	}
 }
 
-// Restore the most recent snapshot, replacing the current grid (and rebuilding
-// marks if the dimensions changed).
 undo :: proc(app: ^App) {
 	if len(app.undo) == 0 {
 		set_status(app, fmt.aprintf("nothing to undo"))
@@ -1159,7 +1033,7 @@ undo :: proc(app: ^App) {
 	resized := snap.width != app.grid.width || snap.height != app.grid.height
 	orca.destroy_grid(&app.grid)
 	app.grid = orca.Grid {
-		cells  = snap.cells, // transfer ownership of the snapshot buffer
+		cells  = snap.cells,
 		width  = snap.width,
 		height = snap.height,
 	}
@@ -1168,7 +1042,6 @@ undo :: proc(app: ^App) {
 		app.marks = orca.make_marks(app.grid)
 		resize_edit_seqs(app, old_w, old_h)
 	}
-	// Stamp every cell that differs so jam LWW peers see the undo as ink.
 	w := min(old_w, app.grid.width)
 	h := min(old_h, app.grid.height)
 	for y in 0 ..< h {
@@ -1202,22 +1075,16 @@ clear_undo :: proc(app: ^App) {
 	app.undo = nil
 }
 
-//------------//
-// SIMULATION //
-//------------//
-
-// Limit catch-up bursts after stalls. Orca-c has no such cap.
 MAX_TICKS_PER_FRAME :: 8
 
 step_tick :: proc(app: ^App) {
 	orca.run_tick(app.grid, app.marks, app.tick, 0, &app.events)
-	advance_notes(&app.midi, &app.sus) // expire notes triggered on earlier ticks first
-	dispatch_events(&app.midi, &app.sus, &app.udp, app.events[:]) // then emit this tick's events
+	advance_notes(&app.midi, &app.sus)
+	dispatch_events(&app.midi, &app.sus, &app.udp, app.events[:])
 	app.tick += 1
 	app.dirty = false
 }
 
-// Release expired notes once per VM frame across all grids.
 advance_notes :: proc(midi: ^Midi, sus: ^[dynamic]Sus_Note) {
 	i := 0
 	for i < len(sus) {
@@ -1231,7 +1098,6 @@ advance_notes :: proc(midi: ^Midi, sus: ^[dynamic]Sus_Note) {
 	}
 }
 
-// Deliver a tick's VM events. OSC ('=') remains deferred.
 dispatch_events :: proc(
 	midi: ^Midi,
 	sus: ^[dynamic]Sus_Note,
@@ -1243,7 +1109,7 @@ dispatch_events :: proc(
 		case orca.Midi_Note_Event:
 			note := u8(clamp(int(e.octave) * 12 + int(e.note), 0, 127))
 			if e.mono {
-				stop_channel(midi, sus, e.channel) // '%' steals its channel
+				stop_channel(midi, sus, e.channel)
 			}
 			midi_note_on(midi, e.channel, note, e.velocity)
 			append(
@@ -1254,7 +1120,7 @@ dispatch_events :: proc(
 			midi_cc(midi, e.channel, e.control, e.value)
 		case orca.Midi_PB_Event:
 			midi_pitch_bend(midi, e.channel, e.lsb, e.msb)
-		case orca.Osc_Ints_Event: // deferred
+		case orca.Osc_Ints_Event:
 		case orca.Udp_String_Event:
 			chars := e.chars
 			udp_send(udp, chars[:int(e.count)])
@@ -1262,7 +1128,6 @@ dispatch_events :: proc(
 	}
 }
 
-// Send note-off for and drop every sustained note on `channel` (monophony).
 stop_channel :: proc(midi: ^Midi, sus: ^[dynamic]Sus_Note, channel: u8) {
 	i := 0
 	for i < len(sus) {
@@ -1275,7 +1140,6 @@ stop_channel :: proc(midi: ^Midi, sus: ^[dynamic]Sus_Note, channel: u8) {
 	}
 }
 
-// Silence and forget all sustained notes (pause, quit, or device change).
 flush_notes :: proc(midi: ^Midi, sus: ^[dynamic]Sus_Note) {
 	for n in sus {
 		midi_note_off(midi, n.channel, n.note)
@@ -1290,10 +1154,10 @@ update_sim :: proc(app: ^App) {
 		ticks := 0
 		for app.accum >= frame && ticks < MAX_TICKS_PER_FRAME {
 			app.accum -= frame
-			step_tick(app) // our own grid (runs advance_notes once for all)
+			step_tick(app)
 			if app.host_active {
-				host_tick(&app.host, &app.midi, &app.sus, &app.udp) // remote players
-				host_send_own(&app.host, app.grid, app.tick) // our grid -> /admin
+				host_tick(&app.host, &app.midi, &app.sus, &app.udp)
+				host_send_own(&app.host, app.grid, app.tick)
 			}
 			if app.p2p_active {
 				when MALLORCA_PROFILE {
@@ -1307,13 +1171,9 @@ update_sim :: proc(app: ^App) {
 			ticks += 1
 		}
 		if app.accum >= frame {
-			// Drop whole overdue ticks but keep the fractional phase, so
-			// a stall doesn't shift subsequent tick deadlines.
 			app.accum = math.mod(app.accum, frame)
 		}
 	} else if app.dirty {
-		// Fresh highlighting while paused: compute marks from a scratch
-		// copy of the grid without advancing the simulation.
 		orca.preview_marks(app.grid, app.marks, app.tick, 0)
 		app.dirty = false
 		if app.p2p_active {
@@ -1324,7 +1184,6 @@ update_sim :: proc(app: ^App) {
 
 AUTOSAVE_SECONDS :: f32(5)
 
-// Independent of the simulation clock: paused sketches are saved too.
 update_autosave :: proc(app: ^App, elapsed: f32) {
 	app.autosave_elapsed += elapsed
 	if app.autosave_elapsed >= AUTOSAVE_SECONDS {
@@ -1348,7 +1207,6 @@ save :: proc(app: ^App, automatic := false) {
 
 STATUS_MSG_SECONDS :: 2.0
 
-// Takes ownership of `msg` (heap-allocated); freed when it expires.
 set_status :: proc(app: ^App, msg: string) {
 	if app.status_msg != "" {
 		delete(app.status_msg)
@@ -1357,7 +1215,6 @@ set_status :: proc(app: ^App, msg: string) {
 	app.status_timer = STATUS_MSG_SECONDS
 }
 
-// Advance the cursor blink phase.
 update_blink :: proc(app: ^App) {
 	if app.cursor_x != app.blink_x || app.cursor_y != app.blink_y {
 		app.blink = 0
@@ -1367,7 +1224,6 @@ update_blink :: proc(app: ^App) {
 	app.blink += k2.get_frame_time()
 }
 
-// True during the "on" half of the blink cycle.
 cursor_visible :: proc(app: ^App) -> bool {
 	return int(app.blink / BLINK_INTERVAL) % 2 == 0
 }
@@ -1387,13 +1243,10 @@ Layout :: struct {
 	cell_w:    f32,
 	cell_h:    f32,
 	font_size: f32,
-	// Grid origin after centering above the HUD.
 	origin_x:  f32,
 	origin_y:  f32,
 }
 
-// At 1× zoom the whole grid fits above the HUD. Larger zoom factors may
-// extend it into the status band.
 compute_layout :: proc(grid: orca.Grid, band: f32, zoom: f32) -> Layout {
 	avail_w := f32(k2.get_screen_width()) - MARGIN * 2
 	avail_h := f32(k2.get_screen_height()) - band - MARGIN * 2
@@ -1412,7 +1265,6 @@ compute_layout :: proc(grid: orca.Grid, band: f32, zoom: f32) -> Layout {
 }
 
 draw_border :: proc(app: ^App, grid: orca.Grid, layout: Layout) {
-	// Green frame while playing, or while the Enter audition tone sounds.
 	if !app.playing && !app.audition {
 		return
 	}
@@ -1425,7 +1277,6 @@ draw_border :: proc(app: ^App, grid: orca.Grid, layout: Layout) {
 	k2.draw_rect_outline(rect, BORDER_THICKNESS, PLAY_BORDER)
 }
 
-// Show the active transport’s status. Solo sessions have no indicator.
 draw_conn :: proc(app: ^App) {
 	color := CONN_BAD
 	switch {
@@ -1451,12 +1302,6 @@ draw_conn :: proc(app: ^App) {
 	k2.draw_rect(k2.Rect{x, f32(MARGIN), size, size}, color)
 }
 
-//-----------------//
-// M10 HOVER READOUT //
-//-----------------//
-
-// Return an empty string for non-operators. Lowercase names include their
-// bang requirement.
 operator_name :: proc(glyph: u8) -> string {
 	switch glyph {
 	case 'A':
@@ -1583,17 +1428,11 @@ operator_name :: proc(glyph: u8) -> string {
 	return ""
 }
 
-//--------------------------//
-// OPERATOR OVERVIEW GUIDE  //
-//--------------------------//
-
 Operator_Overview_Entry :: struct {
 	glyph: string,
 	text:  string,
 }
 
-// Canonical summaries from the original Orca guide, adjusted only where
-// Mallorca uses the orca-c operator name (jump, euclid, yump).
 OPERATOR_OVERVIEW :: [?]Operator_Overview_Entry {
 	{"A", "add(a b): Sum inputs."},
 	{"B", "subtract(a b): Difference of inputs."},
@@ -1631,7 +1470,6 @@ OPERATOR_OVERVIEW :: [?]Operator_Overview_Entry {
 	{"=", "osc(path): Send OSC message."},
 }
 
-// Choose the largest readable type that fits in one to four columns.
 draw_operator_overview :: proc(app: ^App, font: k2.Font) {
 	if !app.show_guide {
 		return
@@ -1647,7 +1485,6 @@ draw_operator_overview :: proc(app: ^App, font: k2.Font) {
 	header_size_em := f32(1.25)
 	header_y_em := f32(1.75)
 
-	// Measure at a large reference size for stable per-em widths.
 	measure_size := f32(100)
 	max_line_em: f32
 	for entry in OPERATOR_OVERVIEW {
@@ -1693,8 +1530,6 @@ draw_operator_overview :: proc(app: ^App, font: k2.Font) {
 	}
 }
 
-// Map the mouse pointer to a grid cell (inverse of the cell-rect layout the
-// renderer uses), or (-1, -1) when the pointer is outside the grid.
 cell_at_pointer :: proc(grid: orca.Grid, layout: Layout, m: k2.Vec2) -> (cx, cy: int) {
 	fx := (m.x - layout.origin_x) / layout.cell_w
 	fy := (m.y - layout.origin_y) / layout.cell_h
@@ -1718,8 +1553,6 @@ click_cell :: proc(app: ^App, layout: Layout, pointer: k2.Vec2) {
 	app.blink = 0
 }
 
-// Prefer the pointer hint. Only the editable view can fall back to the
-// keyboard cursor.
 draw_hover_readout :: proc(
 	hud: f32,
 	grid: orca.Grid,
@@ -1759,7 +1592,6 @@ draw_hover_readout :: proc(
 	k2.draw_text(name, {x, y}, size, color, font)
 }
 
-// Muted fill behind the selected rectangle, drawn under the glyphs.
 draw_selection :: proc(app: ^App, layout: Layout) {
 	if !app.sel_active {
 		return
@@ -1774,7 +1606,6 @@ draw_selection :: proc(app: ^App, layout: Layout) {
 	k2.draw_rect(rect, SELECT)
 }
 
-// Marks and empty-cell styling take precedence over the view color.
 draw_grid :: proc(
 	grid: orca.Grid,
 	marks: []orca.Mark,
@@ -1793,7 +1624,6 @@ draw_grid :: proc(
 			}
 			color := base
 			if glyph == orca.EMPTY_GLYPH {
-				// Ruler overlay: '+' every 8x8 intersection, dim '.' elsewhere.
 				if x % RULER_SPACING == 0 && y % RULER_SPACING == 0 {
 					glyph = '+'
 					color = RULER
@@ -1801,13 +1631,10 @@ draw_grid :: proc(
 					color = DIM
 				}
 			}
-			// Marks style empty cells too, matching orca-c's tui; haste
-			// wins over output (orca-c applies it last).
 			switch {
 			case .Haste_Input in mark:
 				color = HASTE
 			case .Output in mark:
-				// Freshly written cells draw inverted, like Orca.
 				rect := k2.Rect{pos.x, pos.y, layout.cell_w, layout.cell_h}
 				k2.draw_rect(rect, PROJECTED if .Projected in mark else OUTPUT_BG)
 				color = OUTPUT_FG
@@ -1819,7 +1646,6 @@ draw_grid :: proc(
 			buf[0] = glyph
 			k2.draw_text(string(buf[:]), pos, layout.font_size, color, font)
 			if .Projected in mark {
-				// Outline the destination as one region by skipping shared edges.
 				thickness := PROJECTED_BORDER_THICKNESS
 				if y == 0 || .Projected not_in marks[(y - 1) * grid.width + x] {
 					k2.draw_rect({pos.x, pos.y, layout.cell_w, thickness}, PROJECTED)
@@ -1844,10 +1670,7 @@ draw_grid :: proc(
 	}
 }
 
-// Inverted cell at the cursor; empty cells show '@' (like Orca) so the
-// cursor is always visible.
 draw_cursor :: proc(app: ^App, font: k2.Font, layout: Layout) {
-	// Off half of the blink: skip the cursor so the underlying cell shows.
 	if !cursor_visible(app) {
 		return
 	}
@@ -1892,7 +1715,6 @@ draw_status :: proc(hud: f32, app: ^App, font: k2.Font, layout: Layout) {
 		if app.midi.ok {
 			mode = fmt.tprintf("%s  midi%s", mode, "+dev" if app.midi.has_dest else "")
 		}
-		// A connected room can have zero remote participants.
 		if app.p2p_active {
 			n := len(app.p2p.sims)
 			hint := "  ` to view" if n > 0 else ""
@@ -1914,7 +1736,6 @@ draw_status :: proc(hud: f32, app: ^App, font: k2.Font, layout: Layout) {
 	k2.draw_text(text, {MARGIN, status_row_y(hud, 1)}, size, STATUS, font)
 }
 
-// Remotes sorted by view_id for jam LWW seq-0 fallback (stable join order).
 @(private = "file")
 jam_sims_ordered :: proc(app: ^App) -> []^p2p.Peer_Sim {
 	order := make([dynamic]^p2p.Peer_Sim, context.temp_allocator)
@@ -1925,8 +1746,6 @@ jam_sims_ordered :: proc(app: ^App) -> []^p2p.Peer_Sim {
 	return order[:]
 }
 
-// Return the winning glyph and tint. Reuse caller scratch space across
-// cells to avoid per-cell allocations.
 jam_cell_at :: proc(
 	app: ^App,
 	x, y: int,
@@ -1956,14 +1775,12 @@ jam_cell_at :: proc(
 			tint  = sim.tint,
 		}
 	}
-	return p2p.jam_pick(local_glyph, local_seq, remotes[:len(order)]) // filled prefix only
+	return p2p.jam_pick(local_glyph, local_seq, remotes[:len(order)])
 }
 
-// Jam canvas: draw the host grid with last-write-wins compose against remotes.
-// Marks always come from the local sim; glyph/color follow p2p.jam_pick.
 draw_jam_grid :: proc(app: ^App, font: k2.Font, layout: Layout) {
 	order := jam_sims_ordered(app)
-	remotes := make([]p2p.Jam_Remote_Cell, len(order), context.temp_allocator) // one scratch, reused per cell
+	remotes := make([]p2p.Jam_Remote_Cell, len(order), context.temp_allocator)
 	grid := app.grid
 	marks := app.marks
 	buf: [1]u8
@@ -1997,8 +1814,6 @@ draw_jam_grid :: proc(app: ^App, font: k2.Font, layout: Layout) {
 			case .Lock in mark:
 				color = LOCKED
 			}
-			// Remote-won ink keeps its tint unless a mark overrode it above
-			// for local operator feedback on that cell.
 			if jam_tint != p2p.JAM_LOCAL && glyph != orca.EMPTY_GLYPH && glyph != '+' {
 				if !(.Haste_Input in mark || .Output in mark || .Input in mark || .Lock in mark) {
 					color = remote_tint(jam_tint)
@@ -2031,7 +1846,6 @@ draw_jam_grid :: proc(app: ^App, font: k2.Font, layout: Layout) {
 	}
 }
 
-// Room details occupy a separate HUD row while the mesh is active.
 draw_room_status :: proc(hud: f32, app: ^App, font: k2.Font, layout: Layout) {
 	if !app.p2p_active {
 		return
@@ -2056,9 +1870,7 @@ draw_room_status :: proc(hud: f32, app: ^App, font: k2.Font, layout: Layout) {
 	k2.draw_text("^R copy id", {x, y}, size, STATUS, font)
 }
 
-// Apply roster changes to the host clock, MIDI and status line.
 apply_roster :: proc(app: ^App, res: p2p.Roster_Result) {
-	// set_status takes heap ownership. The roster may use temporary storage.
 	for line in res.statuses {
 		set_status(app, strings.clone(line))
 	}
@@ -2073,7 +1885,6 @@ apply_roster :: proc(app: ^App, res: p2p.Roster_Result) {
 	}
 }
 
-// Abbreviate the room hash for display only.
 @(private = "file")
 p2p_hash_display :: proc(hash: string) -> string {
 	if len(hash) <= 16 {
@@ -2082,7 +1893,6 @@ p2p_hash_display :: proc(hash: string) -> string {
 	return fmt.tprintf("%s…%s", hash[:10], hash[len(hash) - 6:])
 }
 
-// Map connected players to their display colors.
 draw_legend :: proc(hud: f32, app: ^App, font: k2.Font, layout: Layout) {
 	if !app.p2p_active || len(app.p2p.sims) == 0 {
 		return

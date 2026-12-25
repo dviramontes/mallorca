@@ -53,7 +53,6 @@ test_autosave_interval_and_playback :: proc(t: ^testing.T) {
 	testing.expect(t, read_err == nil)
 	testing.expect_value(t, string(data), "D\n")
 
-	// A failed write must be visible and retried at the next interval.
 	app.file_name = fmt.tprintf("%s/missing/sketch.orca", dir)
 	update_autosave(&app, 5)
 	testing.expect(t, app.status_msg != "")

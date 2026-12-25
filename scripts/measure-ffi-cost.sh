@@ -1,14 +1,4 @@
 #!/usr/bin/env bash
-# Measure binary size, CPU and RAM for comparison with docs/ffi-cost.md.
-#
-#   ./scripts/measure-ffi-cost.sh size      # binary size + per-crate attribution
-#   ./scripts/measure-ffi-cost.sh runtime   # CPU/RAM scenario matrix (needs a display)
-#   ./scripts/measure-ffi-cost.sh all
-#
-# Env knobs: DURATION (default 60s per run), REPEATS (default 5), OUT (bin/measure).
-#
-# The baseline stub predates the move to package p2p. See docs/ffi-cost.md
-# before interpreting comparisons.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -26,9 +16,6 @@ mkdir -p "$OUT" "$WORK"
 log() { printf '\033[1;36m==>\033[0m %s\n' "$*" >&2; }
 bytes() { stat -f%z "$1"; }
 
-#-----------------------------------------------------------------------------#
-# environment provenance — so a stale table is identifiable later
-#-----------------------------------------------------------------------------#
 record_env() {
 	{
 		echo "date	$(date -u +%Y-%m-%dT%H:%M:%SZ)"
@@ -46,14 +33,8 @@ record_env() {
 	log "environment recorded -> $OUT/env.tsv"
 }
 
-#-----------------------------------------------------------------------------#
-# no-mesh baseline tree
-#-----------------------------------------------------------------------------#
-# Keep stub signatures aligned with the FFI declarations. Compiling the same
-# callers catches incompatible changes.
 write_nomesh_stub() {
 	cat >"$1" <<'ODIN'
-// Generated baseline stub for the original package main bindings.
 #+build darwin
 package main
 
@@ -158,19 +139,14 @@ prepare_nomesh_tree() {
 	local tree="$WORK/src-nomesh"
 	rm -rf "$tree"
 	mkdir -p "$tree"
-	# Copy sources before generating the baseline stub.
 	rsync -a --delete "$ROOT/src/" "$tree/"
 	write_nomesh_stub "$tree/fofoca.odin"
-	# Relative imports and asset loads expect the same parent layout as src/.
 	for d in karl2d assets fofoca; do
 		ln -sfn "$ROOT/$d" "$WORK/$d"
 	done
 	echo "$tree"
 }
 
-#-----------------------------------------------------------------------------#
-# size
-#-----------------------------------------------------------------------------#
 build_variants() {
 	local tree
 	tree="$(prepare_nomesh_tree)"
@@ -215,7 +191,6 @@ measure_size() {
 	log "collecting per-section breakdown"
 	size -m "$OUT/mallorca-mesh" >"$OUT/sections-mesh.txt"
 	size -m "$OUT/mallorca-nomesh" >"$OUT/sections-nomesh.txt"
-	# Join the two `size -m` outputs on section name and diff them.
 	{
 		echo "segment	section	fofoca_bytes	nomesh_bytes	delta"
 		awk '
@@ -238,7 +213,6 @@ measure_size() {
 	report_size
 }
 
-# Group crate sizes by subsystem.
 rollup_families() {
 	python3 - "$OUT/crates.tsv" "$OUT/families.tsv" <<'PY'
 import sys
@@ -293,8 +267,6 @@ print('wrote', dst)
 PY
 }
 
-# Prefer DWARF compile units from bloaty. Fall back to symbol address gaps
-# from nm.
 attribute_crates() {
 	if command -v bloaty >/dev/null 2>&1; then
 		log "attributing with bloaty"
@@ -304,8 +276,6 @@ attribute_crates() {
 	fi
 
 	log "attributing with nm address deltas"
-	# -n sorts by address; -U hides undefined. Sizes come from the gap to the
-	# next symbol, which is why the list must stay address-ordered.
 	nm -n -U "$OUT/mallorca-mesh" 2>/dev/null |
 		awk '$2 ~ /^[tT]$/ {print $1, $3}' >"$WORK/text-syms.txt"
 
@@ -321,8 +291,6 @@ with open(src) as f:
         if name:
             rows.append((int(addr, 16), name))
 
-# __text has no per-symbol size in Mach-O, so a symbol's size is the gap to the
-# next one. That is why the nm output must stay address-ordered (-n).
 sizes = []
 for i, (addr, name) in enumerate(rows):
     end = rows[i + 1][0] if i + 1 < len(rows) else addr
@@ -337,17 +305,9 @@ except Exception:
 if len(dem) != len(names):
     dem = names
 
-# Attribute generic functions to the first non-runtime crate in the symbol.
-# For example, charge core::ptr::drop_in_place<rustls::...> to rustls.
 RUNTIME = {'core', 'alloc', 'std', 'compiler_builtins', 'rustc_demangle'}
-# Match a whole `crate::path::to::thing` and capture only the head, so that in
-# `core::ptr::drop_in_place<rustls::msgs::...>` the candidates are [core,
-# rustls] and not core's own module names.
 PATHHEAD = re.compile(r'\b([a-z][a-z0-9_]{1,30})(?:::[A-Za-z_][A-Za-z0-9_]*)+')
-# v0 mangling (_RNv...) survives c++filt untouched; its crate name is
-# length-prefixed right after the Cs<disambiguator>_ marker.
 V0 = re.compile(r'Cs[0-9A-Za-z]+_(\d+)([A-Za-z_][A-Za-z0-9_]*)')
-# ring/BoringSSL assembly comes in with no namespace at all.
 ASM = re.compile(r'^_+(ring_core|ecp_|p256|p384|bn_|gcm_|aes|sha256|sha512|ChaCha20|poly1305|x25519|curve25519|fiat_|LIMBS?_|OPENSSL|CRYPTO|GFp)')
 MANGLED_RUST = re.compile(r'^_+(ZN|R[A-Za-z])')
 
@@ -358,11 +318,8 @@ def bucket(dem_name, raw):
         return 'mallorca (odin)'
     if ASM.match(raw):
         return 'ring (crypto asm)'
-    # The FFI shim's own C exports carry no namespace of any kind.
     if re.match(r'^_fofoca_[a-z_]+$', raw):
         return 'fofoca_ffi'
-    # Odin mangles as `pkg::name`; Rust always arrives as _ZN…/_R…. So an
-    # unmangled name containing :: is Odin's, whichever package it came from.
     if not MANGLED_RUST.match(raw) and '::' in raw:
         return 'odin runtime'
     m = V0.search(raw)
@@ -371,8 +328,6 @@ def bucket(dem_name, raw):
         crate = rest[:n]
         if crate and crate not in RUNTIME:
             return crate
-    # Drop the trailing `::h<16 hex>` disambiguator: without this, the tail of
-    # `<&T as core::fmt::Debug>::fmt::h00b6…` reads as a path headed by `fmt`.
     clean = re.sub(r'::h[0-9a-f]{16}\b', '', dem_name.replace('$LT$', '<').replace('..', '::'))
     hits = PATHHEAD.findall(clean)
     for h in hits:
@@ -413,11 +368,6 @@ report_size() {
 	column -t -s$'\t' "$OUT/size.tsv" >&2
 }
 
-#-----------------------------------------------------------------------------#
-# runtime: CPU / RAM
-#-----------------------------------------------------------------------------#
-# Sample cumulative CPU time once per second and subtract the first reading
-# from the last. Instantaneous CPU usage varies with display refresh.
 sample_pid() {
 	local pid="$1" csv="$2" secs="$3"
 	echo "t,rss_kb,vsz_kb,pcpu,cputime,threads" >"$csv"
@@ -426,11 +376,8 @@ sample_pid() {
 		local line threads
 		line=$(ps -o rss=,vsz=,%cpu=,time= -p "$pid" 2>/dev/null | tr -s ' ' | sed 's/^ //') || break
 		[ -z "$line" ] && break
-		# `ps -M` prints a header, then one process row, then one row per
-		# thread — so subtract both leading rows.
 		threads=$(($(ps -M "$pid" 2>/dev/null | wc -l | tr -d ' ') - 2))
 		echo "$t,$(echo "$line" | tr ' ' ','),$threads" >>"$csv"
-		# Deep memory snapshot once, ~80% through, while steady.
 		if [ "$t" -eq $((secs * 4 / 5)) ]; then
 			footprint -p "$pid" >"${csv%.csv}.footprint.txt" 2>/dev/null || true
 			vmmap -summary "$pid" >"${csv%.csv}.vmmap.txt" 2>/dev/null || true
@@ -439,7 +386,6 @@ sample_pid() {
 	done
 }
 
-# Wait for a create-room process to print its bare base58 room hash.
 wait_for_hash() {
 	local logfile="$1" tries=0
 	while [ $tries -lt 120 ]; do
@@ -455,28 +401,23 @@ wait_for_hash() {
 	return 1
 }
 
-# run_single <scenario> <binary> <repeat> [app args...]
 run_single() {
 	local name="$1" bin="$2" rep="$3"
 	shift 3
 	local tag="$OUT/run-$name-$rep"
 	"$bin" "$GRID" --profile-run="$DURATION" "$@" >"$tag.stdout" 2>"$tag.stderr" &
 	local pid=$!
-	sleep 2 # let the window come up before sampling
+	sleep 2
 	sample_pid "$pid" "$tag.csv" "$((DURATION - 3))"
 	wait "$pid" 2>/dev/null || true
 }
 
-# run_pair <scenario> <repeat> [extra joiner/host args...] — host creates the
-# room, joiner joins it; both are sampled.
 run_pair() {
 	local name="$1" rep="$2"
 	shift 2
 	local htag="$OUT/run-$name-host-$rep" jtag="$OUT/run-$name-join-$rep"
 	local bin="$OUT/mallorca-prof"
 
-	# The host runs longer than the joiner and is allowed to exit on its own
-	# deadline: killing it would skip prof_dump() and lose its histograms.
 	"$bin" "$GRID" --create-room --room-name=measure \
 		--profile-run="$((DURATION + 25))" "$@" >"$htag.stdout" 2>"$htag.stderr" &
 	local hpid=$!
@@ -490,7 +431,7 @@ run_pair() {
 	"$bin" "$GRID" --join-room="$hash" \
 		--profile-run="$DURATION" "$@" >"$jtag.stdout" 2>"$jtag.stderr" &
 	local jpid=$!
-	sleep 3 # allow the two to actually connect before sampling
+	sleep 3
 	sample_pid "$hpid" "$htag.csv" "$((DURATION - 5))" &
 	local s1=$!
 	sample_pid "$jpid" "$jtag.csv" "$((DURATION - 5))"
@@ -535,7 +476,6 @@ import csv, glob, os, re, statistics, sys
 out = sys.argv[1]
 
 def cputime_seconds(s):
-    # ps `time` is [[HH:]MM:]SS[.ss]
     parts = s.split(':')
     try:
         parts = [float(p) for p in parts]
@@ -633,7 +573,6 @@ PY
 	column -t -s$'\t' "$OUT/runtime.tsv" >&2 || true
 }
 
-#-----------------------------------------------------------------------------#
 case "${1:-all}" in
 size)
 	record_env

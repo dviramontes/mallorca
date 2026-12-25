@@ -3,10 +3,6 @@ package main
 import ObjC "core:sys/darwin/ObjectiveC"
 import NS "vendor:darwin/AppKit"
 
-// Install after karl2d creates the application menu.
-//
-// macOS routes close, minimize and window tiling through menu items. The
-// default menu supplies only Quit.
 setup_menu_bar :: proc() {
 	app := NS.Application.sharedApplication()
 	menu_bar := app->mainMenu()
@@ -39,8 +35,5 @@ setup_menu_bar :: proc() {
 	full_screen_item->setKeyEquivalentModifierMask({.Command, .Control})
 	window_item->setSubmenu(window_menu)
 
-	// Registering the Window menu with AppKit (rather than just parenting it
-	// under the menu bar) is what makes it list open windows and, on modern
-	// macOS, gain the standard tiling/resize shortcuts.
 	app->setWindowsMenu(window_menu)
 }

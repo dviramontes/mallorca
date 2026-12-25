@@ -8,12 +8,10 @@ defmodule MallorcaServerWeb.ConnCase do
 
   using do
     quote do
-      # The default endpoint for testing
       @endpoint MallorcaServerWeb.Endpoint
 
       use MallorcaServerWeb, :verified_routes
 
-      # Import conveniences for testing with connections
       import Plug.Conn
       import Phoenix.ConnTest
       import MallorcaServerWeb.ConnCase

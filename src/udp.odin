@@ -1,4 +1,3 @@
-// Send Orca ';' commands to Pilot over loopback UDP.
 package main
 
 import "core:fmt"

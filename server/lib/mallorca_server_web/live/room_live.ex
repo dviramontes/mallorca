@@ -86,7 +86,6 @@ defmodule MallorcaServerWeb.RoomLive do
 
   @impl true
   def handle_event("key", params, socket) do
-    # Let Cmd/Ctrl chords (paste, copy, …) through without typing a glyph.
     if params["metaKey"] || params["ctrlKey"] do
       {:noreply, socket}
     else
@@ -98,12 +97,10 @@ defmodule MallorcaServerWeb.RoomLive do
     {:noreply, apply_paste(socket, text)}
   end
 
-  # Spectators keep their own session but cannot edit the selected grid.
   defp handle_key(%{assigns: %{selected_pid: selected, pid: own}} = socket, _key)
        when selected != own,
        do: socket
 
-  # No grid yet — ignore edits/motion.
   defp handle_key(%{assigns: %{rows: []}} = socket, _key), do: socket
 
   defp handle_key(socket, key) do
@@ -135,7 +132,6 @@ defmodule MallorcaServerWeb.RoomLive do
     end
   end
 
-  # Echo the keystroke immediately. The next host snapshot replaces it.
   defp put_edit(socket, ch) do
     %{code: code, pid: pid, cx: x, cy: y, rows: rows} = socket.assigns
 
@@ -150,11 +146,9 @@ defmodule MallorcaServerWeb.RoomLive do
     assign(socket, rows: rows)
   end
 
-  # A single printable, non-space ASCII glyph (letters, digits, Orca operators).
   defp glyph?(<<c>>) when c in 33..126, do: true
   defp glyph?(_), do: false
 
-  # Send the entire block in one message and preview it at the cursor.
   defp apply_paste(%{assigns: %{rows: []}} = socket, _text), do: socket
 
   defp apply_paste(%{assigns: %{selected_pid: selected, pid: own}} = socket, _text)
@@ -303,8 +297,6 @@ defmodule MallorcaServerWeb.RoomLive do
             >{String.at(row, x)}</span>
           </div>
         </div>
-        <%!-- M10: operator-name readout, lower-right, italic. Filled by the
-              OpReadout JS hook on hover; empty off an operator. --%>
         <div
           id="op-readout"
           phx-update="ignore"
