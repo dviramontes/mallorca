@@ -82,6 +82,7 @@ You can substitute `Ctrl` for `Cmd`.
 | `Space` | Play or pause |
 | `<` / `>` | Lower or raise the tempo by 1 BPM |
 | `Cmd+F` | Release sustained notes and step your grid one frame |
+| `Cmd+B` | Toggle program outlines |
 | `Cmd+G` | Toggle the operator guide |
 | `Cmd+S` | Save immediately |
 | `Cmd+Q` | Quit |
@@ -89,6 +90,13 @@ You can substitute `Ctrl` for `Cmd`.
 In insert mode, `Backspace` moves left before clearing.
 
 ### Reading the grid
+
+Thin outlines trace groups of cells that share an edge. Resting outputs
+and gaps inside tracks can connect cells. Diagonal neighbors stay separate.
+
+When a group emits MIDI or a nonempty UDP message, its gray outline
+brightens slightly. The shade holds between beats and resets on edit.
+In a jam, outlines follow your local program.
 
 The simulation runs four frames per beat and starts at 120 BPM.
 Uppercase operators run every frame unless blocked. Lowercase operators

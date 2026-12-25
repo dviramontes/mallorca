@@ -7,6 +7,7 @@ Mark_Flag :: enum u8 {
 	Lock,
 	Sleep,
 	Projected,
+	Emitted,
 }
 
 Mark :: bit_set[Mark_Flag;u8]

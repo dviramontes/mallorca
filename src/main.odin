@@ -109,6 +109,8 @@ App :: struct {
 	insert_mode:  bool,
 	audition:     bool,
 	debug:        bool,
+	hide_borders: bool,
+	programs:     [dynamic]Program_Cell,
 	show_guide:   bool,
 	zoom:         f32,
 
@@ -359,6 +361,7 @@ main :: proc() {
 	defer delete(app.marks)
 	defer delete(app.edit_seqs)
 	defer delete(app.events)
+	defer delete(app.programs)
 	defer delete(app.clip_cells)
 	defer delete(app.sus)
 	defer clear_undo(&app)
@@ -462,6 +465,9 @@ main :: proc() {
 					draw_jam_grid(&app, font, layout)
 				} else {
 					draw_grid(app.grid, app.marks, font, layout, FG)
+				}
+				if !app.hide_borders && !app.dirty {
+					draw_program_borders(app.programs[:], app.grid.width, layout)
 				}
 				draw_cursor(&app, font, layout)
 			}
@@ -669,6 +675,10 @@ handle_input :: proc(app: ^App) {
 }
 
 handle_shortcuts :: proc(app: ^App) {
+	if k2.key_went_down(.B) {
+		app.hide_borders = !app.hide_borders
+		set_status(app, fmt.aprintf("program borders %s", "off" if app.hide_borders else "on"))
+	}
 	if k2.key_went_down(.Equal) {adjust_zoom(app, +ZOOM_STEP)}
 	if k2.key_went_down(.Minus) {adjust_zoom(app, -ZOOM_STEP)}
 	if k2.key_went_down(.Left) {resize_grid_by(app, -1, 0)}
@@ -1082,6 +1092,7 @@ step_tick :: proc(app: ^App) {
 	orca.run_tick(app.grid, app.marks, app.tick, 0, &app.events)
 	advance_notes(&app.midi, &app.sus)
 	dispatch_events(&app.midi, &app.sus, &app.udp, app.events[:])
+	update_programs(app, true)
 	app.tick += 1
 	app.dirty = false
 }
@@ -1176,6 +1187,7 @@ update_sim :: proc(app: ^App) {
 		}
 	} else if app.dirty {
 		orca.preview_marks(app.grid, app.marks, app.tick, 0)
+		update_programs(app, false)
 		app.dirty = false
 		if app.p2p_active {
 			p2p.send_own(&app.p2p, app.grid, app.tick, app.edit_seqs)

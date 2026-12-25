@@ -4,6 +4,11 @@ All notable changes to Mallorca are documented in this file.
 
 ## [Unreleased]
 
+### 2026-12-25
+
+- The native editor outlines connected program cells in faint gray.
+  MIDI or UDP activity brightens the outline slightly. Toggle with `Cmd/Ctrl+B`.
+
 ### 2026-12-14
 
 - Left-click a cell to move the cursor and clear the selection. Type to replace

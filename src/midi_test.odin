@@ -34,6 +34,7 @@ test_midi_note_lifetime :: proc(t: ^testing.T) {
 		marks = orca.make_marks(grid, context.temp_allocator),
 	}
 	defer delete(app.events)
+	defer delete(app.programs)
 	defer delete(app.sus)
 
 	testing.expect_value(t, frame_seconds(120), f32(0.125))

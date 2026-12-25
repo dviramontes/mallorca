@@ -222,7 +222,7 @@ op_midicc :: proc(s: ^Sim, y, x: int, ch: u8) {
 	if channel > 15 {
 		return
 	}
-	port(s, y, x, 0, 0, OUT)
+	port(s, y, x, 0, 0, OUT + {.Emitted})
 	append(
 		s.events,
 		Midi_CC_Event {
@@ -282,7 +282,7 @@ op_midi :: proc(s: ^Sim, y, x: int, ch: u8) {
 		}
 		velocity = min(velocity * 8 - 1, 127)
 	}
-	port(s, y, x, 0, 0, OUT)
+	port(s, y, x, 0, 0, OUT + {.Emitted})
 	append(
 		s.events,
 		Midi_Note_Event {
@@ -313,7 +313,7 @@ op_udp :: proc(s: ^Sim, y, x: int, ch: u8) {
 	if !has_neighboring_bang(s, y, x) {
 		return
 	}
-	port(s, y, x, 0, 0, OUT)
+	port(s, y, x, 0, 0, OUT + {.Emitted})
 	append(s.events, Udp_String_Event{count = u8(count), chars = cpy})
 }
 
@@ -332,7 +332,7 @@ op_osc :: proc(s: ^Sim, y, x: int, ch: u8) {
 	if g == '.' {
 		return
 	}
-	port(s, y, x, 0, 0, OUT)
+	port(s, y, x, 0, 0, OUT + {.Emitted})
 	ev := Osc_Ints_Event {
 		glyph = g,
 		count = u8(length),
@@ -361,7 +361,7 @@ op_midipb :: proc(s: ^Sim, y, x: int, ch: u8) {
 	if channel > 15 {
 		return
 	}
-	port(s, y, x, 0, 0, OUT)
+	port(s, y, x, 0, 0, OUT + {.Emitted})
 	append(
 		s.events,
 		Midi_PB_Event {
