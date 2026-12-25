@@ -4,7 +4,10 @@
   <img src="assets/icon/mallorca.png" width="280" alt="Mallorca ASCII logo with a palm tree, sun, and waves">
 </p>
 
-Mallorca is a macOS livecoding sequencer written in [Odin](https://odin-lang.org/).
+Mallorca is an [Odin](https://odin-lang.org/) port of
+[Orca](https://github.com/hundredrabbits/Orca), the livecoding sequencer by
+[Hundred Rabbits](https://100r.co/).
+
 Type characters into a grid to program a sequence. Connect a MIDI synth to hear it.
 
 Mallorca is pre-release software. Test your setup before a performance.
@@ -16,6 +19,8 @@ Mallorca is pre-release software. Test your setup before a performance.
 - Play with [native peers](#native-peers) or [browser players](#browser-players).
 
 ## Requirements
+
+The native editor and host require macOS for Foundation and CoreMIDI.
 
 Install Git, [just](https://github.com/casey/just), Odin `dev-2026-12`
 and [Rust via rustup](https://rustup.rs/). Every native build links the
