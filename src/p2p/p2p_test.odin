@@ -5,7 +5,6 @@ import orca "../core"
 import "core:strings"
 import "core:testing"
 
-// Release a hand-built fixture. Normal shutdown requires a worker and pipe.
 @(private = "file")
 test_teardown :: proc(st: ^State) {
 	for nick, sim in st.sims {
@@ -35,7 +34,6 @@ test_p2p_feed_reassembles_split_frames :: proc(t: ^testing.T) {
 	st.rx = make(map[string]^[dynamic]u8)
 	defer test_teardown(&st)
 
-	// A partial snapshot waits for its terminating newline.
 	feed(&st, "bob", transmute([]u8)SNAP_LINE[:20])
 	testing.expect_value(t, len(st.sims), 0)
 
@@ -59,7 +57,6 @@ test_p2p_feed_applies_two_lines_in_one_frame :: proc(t: ^testing.T) {
 
 	testing.expect_value(t, len(st.sims), 1)
 	sim := st.sims["bob"]
-	// Last line wins; both were consumed, leaving no partial residue.
 	testing.expect_value(t, sim.tick, uint(9))
 	testing.expect_value(t, string(sim.grid.cells), "cd")
 	testing.expect_value(t, len(st.rx["bob"]^), 0)
@@ -72,7 +69,6 @@ test_p2p_feed_drops_malformed_line_and_recovers :: proc(t: ^testing.T) {
 	st.rx = make(map[string]^[dynamic]u8)
 	defer test_teardown(&st)
 
-	// A damaged line must leave the next complete snapshot readable.
 	feed(&st, "bob", transmute([]u8)string("{\"t\":\"snap\x00garbage\n"))
 	testing.expect_value(t, len(st.sims), 0)
 
@@ -80,7 +76,6 @@ test_p2p_feed_drops_malformed_line_and_recovers :: proc(t: ^testing.T) {
 	testing.expect_value(t, len(st.sims), 1)
 	testing.expect_value(t, st.sims["bob"].tick, uint(3))
 }
-
 
 @(test)
 test_p2p_parse_roster_nicks_agent_gossip_shape :: proc(t: ^testing.T) {
@@ -93,7 +88,6 @@ test_p2p_parse_roster_nicks_agent_gossip_shape :: proc(t: ^testing.T) {
 
 @(test)
 test_p2p_parse_roster_nicks_rejects_bare_array :: proc(t: ^testing.T) {
-	// The roster must be an object with a peers field.
 	nicks, ok := parse_roster_nicks(`["bob"]`)
 	testing.expect(t, !ok)
 	testing.expect_value(t, len(nicks), 0)
@@ -118,7 +112,6 @@ test_p2p_jam_pick_newer_seq_wins :: proc(t: ^testing.T) {
 
 @(test)
 test_p2p_jam_pick_clear_beats_older_remote :: proc(t: ^testing.T) {
-	// Local clear with a higher seq must hide an older remote glyph.
 	remotes := []Jam_Remote_Cell{{glyph = 'D', seq = 3, tint = 1}}
 	glyph, tint := jam_pick(orca.EMPTY_GLYPH, 4, remotes)
 	testing.expect_value(t, glyph, orca.EMPTY_GLYPH)
@@ -127,11 +120,9 @@ test_p2p_jam_pick_clear_beats_older_remote :: proc(t: ^testing.T) {
 
 @(test)
 test_p2p_jam_pick_seq0_falls_back_to_overlay :: proc(t: ^testing.T) {
-	// No user claims: local non-empty wins.
 	g, tint := jam_pick('A', 0, []Jam_Remote_Cell{{glyph = 'B', seq = 0, tint = 0}})
 	testing.expect_value(t, g, u8('A'))
 	testing.expect_value(t, tint, JAM_LOCAL)
-	// Local empty: first non-empty remote in the caller's (join) order.
 	g, tint = jam_pick(
 		orca.EMPTY_GLYPH,
 		0,
@@ -157,14 +148,8 @@ test_p2p_ink_from_seqs_sparse :: proc(t: ^testing.T) {
 	testing.expect_value(t, ink[1].s, u64(2))
 }
 
-// --- roster_tick harness -------------------------------------------------
-//
-// Roster reconciliation reads published slots and queues backfills. A
-// zero-initialized worker provides unlocked mutexes without opening a pipe.
-
 @(private = "file")
 publish_roster :: proc(w: ^Worker, gen: u64, peer_count: int, peers_json: string) {
-	// Advance the generation to simulate a fresh publication.
 	delete(w.roster.peers_json)
 	w.roster.generation = gen
 	w.roster.peer_count = peer_count
@@ -210,23 +195,19 @@ test_p2p_roster_tick_greets_apply_created_sim_once :: proc(t: ^testing.T) {
 	edit_seqs := make([]u64, 2)
 	defer delete(edit_seqs)
 
-	// A snapshot can create a peer before the roster announces it.
 	feed(&st, "bob", transmute([]u8)SNAP_LINE)
 	testing.expect_value(t, len(st.sims), 1)
 	testing.expect(t, !st.sims["bob"].announced)
 
-	// First roster listing bob: greet fires even though the sim already exists.
 	publish_roster(&w, 1, 1, `{"peers":[{"nickname":"bob"}]}`)
 	res1 := roster_tick(&st, grid, 0, edit_seqs, 120, false, 10, 300)
 	testing.expect(t, has_status(res1.statuses, "bob joined"))
 	testing.expect(t, st.sims["bob"].announced)
-	// Backfill of our own grid was queued directly to bob.
 	testing.expect_value(t, len(w.outbox), 1)
 	send, is_send := w.outbox[0].(Send_Req)
 	testing.expect(t, is_send)
 	testing.expect_value(t, send.to, "bob")
 
-	// A second fresh roster with bob still present must not re-greet or re-queue.
 	publish_roster(&w, 2, 1, `{"peers":[{"nickname":"bob"}]}`)
 	res2 := roster_tick(&st, grid, 0, edit_seqs, 120, false, 10, 300)
 	testing.expect(t, !has_status(res2.statuses, "bob joined"))
@@ -251,7 +232,6 @@ test_p2p_roster_tick_departure_frees_sim_and_buffers :: proc(t: ^testing.T) {
 	edit_seqs := make([]u64, 2)
 	defer delete(edit_seqs)
 
-	// Leave a partial line pending when the peer departs.
 	feed(&st, "bob", transmute([]u8)SNAP_LINE)
 	feed(&st, "bob", transmute([]u8)string("partial-no-newline"))
 	testing.expect_value(t, len(st.sims), 1)
@@ -260,8 +240,6 @@ test_p2p_roster_tick_departure_frees_sim_and_buffers :: proc(t: ^testing.T) {
 	publish_roster(&w, 1, 1, `{"peers":[{"nickname":"bob"}]}`)
 	roster_tick(&st, grid, 0, edit_seqs, 120, false, 10, 300)
 
-	// Departure must free the replica, both map keys and the partial line
-	// exactly once.
 	publish_roster(&w, 2, 0, `{"peers":[]}`)
 	res := roster_tick(&st, grid, 0, edit_seqs, 120, false, 10, 300)
 	testing.expect(t, has_status(res.statuses, "bob left"))
@@ -287,14 +265,12 @@ test_p2p_roster_tick_adopts_transport_with_peer :: proc(t: ^testing.T) {
 	edit_seqs := make([]u64, 2)
 	defer delete(edit_seqs)
 
-	// Exercise transport adoption while another peer is present.
 	feed(&st, "bob", transmute([]u8)SNAP_LINE)
 	w.roster.generation = 1
 	w.roster.peer_count = 1
 	w.roster.peers_json = strings.clone(`{"peers":[{"nickname":"bob"}]}`)
 	w.roster.state_json = strings.clone(`{"bpm":140,"playing":true}`)
 
-	// local bpm 120, playing false → both differ from the doc, so both adopt.
 	res := roster_tick(&st, grid, 0, edit_seqs, 120, false, 10, 300)
 	bpm, bpm_ok := res.bpm.?
 	testing.expect(t, bpm_ok)
@@ -318,23 +294,20 @@ test_p2p_apply_dim_change_realloc_clean :: proc(t: ^testing.T) {
 	st.worker = &w
 	defer teardown_worker(&w)
 
-	grid := orca.make_grid(3, 2) // "our" grid, larger than the peer's
+	grid := orca.make_grid(3, 2)
 	defer orca.destroy_grid(&grid)
 	edit_seqs := make([]u64, 6)
 	defer delete(edit_seqs)
 
-	// The first snapshot shrinks the placeholder grid from 3×2 to 2×1. Marks
-	// and edit sequences must resize with it.
 	publish_roster(&w, 1, 1, `{"peers":[{"nickname":"bob"}]}`)
 	roster_tick(&st, grid, 0, edit_seqs, 120, false, 10, 300)
 	testing.expect_value(t, st.sims["bob"].grid.width, 3)
 
-	feed(&st, "bob", transmute([]u8)SNAP_LINE) // 2x1 "ab"
+	feed(&st, "bob", transmute([]u8)SNAP_LINE)
 	testing.expect_value(t, st.sims["bob"].grid.width, 2)
 	testing.expect_value(t, st.sims["bob"].grid.height, 1)
 	testing.expect_value(t, string(st.sims["bob"].grid.cells), "ab")
 
-	// Exercise growth too.
 	feed(&st, "bob", transmute([]u8)string(`{"t":"snapshot","w":3,"h":2,"grid":"abcdef","tick":5,"ink":[]}`+"\n"))
 	testing.expect_value(t, st.sims["bob"].grid.width, 3)
 	testing.expect_value(t, string(st.sims["bob"].grid.cells), "abcdef")
@@ -345,6 +318,5 @@ test_p2p_tint_from_name_stable_and_in_palette :: proc(t: ^testing.T) {
 	a := tint_from_name("alice")
 	testing.expect_value(t, a, tint_from_name("alice"))
 	testing.expect(t, a >= 0 && a < TINT_COUNT)
-	// These names occupy different slots. Other pairs may collide.
 	testing.expect(t, tint_from_name("alice") != tint_from_name("bob"))
 }

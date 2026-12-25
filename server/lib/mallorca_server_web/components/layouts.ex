@@ -4,7 +4,6 @@ defmodule MallorcaServerWeb.Layouts do
   """
   use MallorcaServerWeb, :html
 
-  # root.html.heex supplies the document shell.
   embed_templates "layouts/*"
 
   @doc """

@@ -27,7 +27,6 @@ test_midi_channel_targets :: proc(t: ^testing.T) {
 
 @(test)
 test_midi_note_lifetime :: proc(t: ^testing.T) {
-	// Keep MIDI closed to exercise the scheduler without sending hardware events.
 	source := "1D4......\n..:23Dc1.\n"
 	grid, _ := orca.parse_field(transmute([]u8)source, context.temp_allocator)
 	app := App {

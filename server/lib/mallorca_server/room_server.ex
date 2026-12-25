@@ -10,7 +10,6 @@ defmodule MallorcaServer.RoomServer do
 
   alias MallorcaServer.{Rooms, HostConn}
 
-  # Keep names in A–Z operator order.
   @operator_names ~w(add subtract clock delay east if generator halt increment
                      jump konkat lesser multiply north read push query random
                      south track euclid variable west teleport yump lerp)
@@ -78,7 +77,6 @@ defmodule MallorcaServer.RoomServer do
   end
 
   def handle_call(:info, _from, state) do
-    # Include the native grid in dashboard results only. The host roster lists browsers.
     players =
       if state.host,
         do: roster(state) ++ [%{id: "host", name: "host (native)"}],
@@ -145,7 +143,6 @@ defmodule MallorcaServer.RoomServer do
     state.players |> Map.values() |> Enum.map(&%{id: &1.id, name: &1.name})
   end
 
-  # Use numbered names once every operator name is taken.
   defp assign_operator_name(state) do
     used = for {_sub, p} <- state.players, do: p.name
 

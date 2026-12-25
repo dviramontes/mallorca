@@ -1,5 +1,3 @@
-// Phoenix relay client. See docs/m6-network-protocol.md for the TCP
-// messages.
 package main
 
 import orca "core"
@@ -12,8 +10,6 @@ import "core:time"
 
 NET_DEFAULT_PORT :: 4001
 
-// TCP reads can split a line or contain several lines. Keep any trailing
-// bytes.
 Net_Conn :: struct {
 	sock: net.TCP_Socket,
 	rbuf: [dynamic]u8,
@@ -37,7 +33,6 @@ net_close :: proc(c: ^Net_Conn) {
 	delete(c.rbuf)
 }
 
-// Send one JSON message as a single '\n'-terminated line.
 net_send_line :: proc(c: ^Net_Conn, line: string) -> bool {
 	framed := strings.concatenate({line, "\n"}, context.temp_allocator)
 	data := transmute([]u8)framed
@@ -52,14 +47,12 @@ net_send_line :: proc(c: ^Net_Conn, line: string) -> bool {
 	return true
 }
 
-// Read one line (without the trailing '\n'). The returned string is valid until
-// the next call. Blocks until a full line arrives or the peer closes.
 net_read_line :: proc(c: ^Net_Conn) -> (line: string, ok: bool) {
 	for {
 		if idx := index_byte(c.rbuf[:], '\n'); idx >= 0 {
 			out := strings.clone(string(c.rbuf[:idx]), context.temp_allocator)
 			consumed := idx + 1
-			copy(c.rbuf[:], c.rbuf[consumed:]) // memmove-safe in Odin
+			copy(c.rbuf[:], c.rbuf[consumed:])
 			resize(&c.rbuf, len(c.rbuf) - consumed)
 			return out, true
 		}
@@ -88,7 +81,6 @@ Welcome_Player :: struct {
 	name: string,
 }
 
-// Request a room and return its assigned code and current roster.
 @(private = "file")
 net_hello :: proc(
 	c: ^Net_Conn,
@@ -98,7 +90,6 @@ net_hello :: proc(
 	players: []Welcome_Player,
 	ok: bool,
 ) {
-	// Odin formatting would interpret the JSON braces as directives.
 	hello := `{"t":"hello","v":1,"role":"host","name":"mallorca-host"}`
 	if room != "" {
 		hello = strings.concatenate(
@@ -133,7 +124,6 @@ net_hello :: proc(
 	return w.room, w.players, true
 }
 
-// Measure one ping round trip after the handshake, then exit.
 run_net_spike :: proc() {
 	fmt.printfln("net-spike: dialing 127.0.0.1:%d ...", NET_DEFAULT_PORT)
 	c, ok := net_dial()
@@ -164,33 +154,29 @@ run_net_spike :: proc() {
 	fmt.println("net-spike: OK")
 }
 
-// Relay connection status.
 Net_Status :: enum {
 	Disconnected,
 	Connecting,
 	Connected,
 }
 
-// A per-player simulation the host owns: its grid + marks + scratch events.
 Host_Sim :: struct {
 	grid:   orca.Grid,
 	marks:  []orca.Mark,
 	events: [dynamic]orca.Event,
 	tick:   uint,
-	name:   string, // player's display name, for the host's remote-view label
-	tint:   int, // stable per-player color/order index (monotonic join order)
+	name:   string,
+	tint:   int,
 }
 
-// Relay state shared by the windowed and headless hosts.
 Host_State :: struct {
 	conn:      Net_Conn,
 	room:      string,
 	sims:      map[string]^Host_Sim,
 	status:    Net_Status,
-	next_tint: int, // hands out a stable color/order index per joining player
+	next_tint: int,
 }
 
-// Absent JSON fields retain their zero values.
 @(private = "file")
 Host_Msg :: struct {
 	t:     string,
@@ -199,7 +185,7 @@ Host_Msg :: struct {
 	x:     int,
 	y:     int,
 	g:     string,
-	cells: string, // paste: '\n'-separated rows
+	cells: string,
 }
 
 @(private = "file")
@@ -209,8 +195,6 @@ Poll_Status :: enum {
 	Closed,
 }
 
-// Non-blocking line read: a complete line if one is ready, Empty if not yet, or
-// Closed if the peer went away. Requires the socket in non-blocking mode.
 @(private = "file")
 net_poll_line :: proc(c: ^Net_Conn) -> (line: string, status: Poll_Status) {
 	for {
@@ -233,7 +217,6 @@ net_poll_line :: proc(c: ^Net_Conn) -> (line: string, status: Poll_Status) {
 	}
 }
 
-// Build and send an evaluated-grid snapshot for one player.
 @(private = "file")
 host_send_snapshot :: proc(c: ^Net_Conn, pid: string, grid: orca.Grid, tick: uint) {
 	Snapshot :: struct {
@@ -266,8 +249,6 @@ host_free_sim :: proc(sim: ^Host_Sim) {
 	free(sim)
 }
 
-// Block for the handshake and initialize existing players. On success the
-// socket is ready for nonblocking polling.
 host_connect :: proc(want_room := "") -> (st: Host_State, ok: bool) {
 	st.status = .Connecting
 	c, dok := net_dial()
@@ -286,7 +267,6 @@ host_connect :: proc(want_room := "") -> (st: Host_State, ok: bool) {
 	st.room = assigned
 	st.sims = make(map[string]^Host_Sim)
 
-	// Seed players who were already in the room before we attached.
 	for p in players {
 		if p.pid != "" && p.pid not_in st.sims {
 			sim := new(Host_Sim)
@@ -327,7 +307,7 @@ host_apply :: proc(st: ^Host_State, m: Host_Msg) {
 	case "edit":
 		if sim, found := st.sims[m.pid]; found && len(m.g) > 0 {
 			orca.grid_set(sim.grid, m.x, m.y, m.g[0])
-			host_send_snapshot(&st.conn, m.pid, sim.grid, sim.tick) // echo even while paused
+			host_send_snapshot(&st.conn, m.pid, sim.grid, sim.tick)
 		}
 	case "paste":
 		if sim, found := st.sims[m.pid]; found {
@@ -342,8 +322,6 @@ host_apply :: proc(st: ^Host_State, m: Host_Msg) {
 	}
 }
 
-// Apply queued messages without waiting. Stop hosting on disconnect
-// (false).
 host_poll :: proc(st: ^Host_State) -> (alive: bool) {
 	if st.status != .Connected {
 		return false
@@ -365,8 +343,8 @@ host_poll :: proc(st: ^Host_State) -> (alive: bool) {
 	}
 }
 
-// Advance every remote player's grid one tick and stream it back. The caller
-// runs advance_notes once per tick (shared with the host's own grid).
+// All grids share sustained notes. The caller advances them once per tick,
+// or adding players would shorten every note.
 host_tick :: proc(
 	st: ^Host_State,
 	midi: ^Midi,
@@ -384,7 +362,6 @@ host_tick :: proc(
 	}
 }
 
-// The reserved ID "host" identifies the native grid to viewers.
 host_send_own :: proc(st: ^Host_State, grid: orca.Grid, tick: uint) {
 	if st.status == .Connected {
 		host_send_snapshot(&st.conn, "host", grid, tick)
@@ -402,7 +379,6 @@ host_shutdown :: proc(st: ^Host_State) {
 	st.status = .Disconnected
 }
 
-// Drive the relay clock and MIDI without a window.
 run_net_host :: proc(debug := false, want_room := "") {
 	fmt.printfln("net-host: dialing 127.0.0.1:%d ...", NET_DEFAULT_PORT)
 	st, ok := host_connect(want_room)
@@ -421,7 +397,7 @@ run_net_host :: proc(debug := false, want_room := "") {
 	defer udp_shutdown(&udp)
 	defer midi_shutdown(&midi)
 	defer delete(sus)
-	defer flush_notes(&midi, &sus) // runs first (LIFO): silence before shutdown
+	defer flush_notes(&midi, &sus)
 	if midi.ok {
 		fmt.printfln("net-host: MIDI ready (hardware destination: %v)", midi.has_dest)
 	} else {

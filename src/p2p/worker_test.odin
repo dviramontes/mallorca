@@ -1,5 +1,3 @@
-// Queue and slot tests use a zero-initialized worker. These operations need
-// only the unlocked mutexes and queues.
 #+build darwin
 package p2p
 
@@ -19,11 +17,9 @@ test_mesh_worker_drain_inbox_swaps :: proc(t: ^testing.T) {
 	worker_drain_inbox(&w, &batch)
 	testing.expect_value(t, len(batch), 1)
 	testing.expect_value(t, batch[0].nick, "bob")
-	// The worker's queue is now empty, so the next frame starts from scratch.
 	testing.expect_value(t, len(w.inbox), 0)
 	delete(batch[0].nick)
 
-	// Draining again yields nothing rather than repeating the batch.
 	clear(&batch)
 	worker_drain_inbox(&w, &batch)
 	testing.expect_value(t, len(batch), 0)
@@ -46,7 +42,6 @@ test_mesh_worker_enqueue_rejects_when_full :: proc(t: ^testing.T) {
 	}
 	testing.expect_value(t, len(w.outbox), OUTBOX_CAP)
 
-	// The queue must release an overflowing request.
 	testing.expect(t, !worker_enqueue(&w, Merge_Req{json = strings.clone("{}")}))
 	testing.expect_value(t, len(w.outbox), OUTBOX_CAP)
 	testing.expect_value(t, w.out_dropped, u64(1))
@@ -56,7 +51,6 @@ test_mesh_worker_enqueue_rejects_when_full :: proc(t: ^testing.T) {
 test_mesh_worker_roster_generation_gates_reconcile :: proc(t: ^testing.T) {
 	w: Worker
 
-	// Nothing published yet: generation 0 matches the caller's 0.
 	_, fresh := worker_take_roster(&w, 0)
 	testing.expect(t, !fresh)
 
@@ -69,13 +63,11 @@ test_mesh_worker_roster_generation_gates_reconcile :: proc(t: ^testing.T) {
 	testing.expect(t, ok)
 	testing.expect_value(t, snap.peer_count, 2)
 	testing.expect_value(t, snap.state_json, `{"bpm":120}`)
-	// A later publication must leave the previous reader’s strings intact.
 	testing.expect_value(t, w.roster.peers_json, "")
 	testing.expect_value(t, w.roster.state_json, "")
 	delete(snap.peers_json)
 	delete(snap.state_json)
 
-	// Same generation: stale, so the caller reconciles exactly once per read.
 	_, again := worker_take_roster(&w, snap.generation)
 	testing.expect(t, !again)
 }
@@ -90,7 +82,6 @@ test_mesh_worker_error_slot_transfers_ownership :: proc(t: ^testing.T) {
 	testing.expect_value(t, msg, "event loop stopped")
 	delete(msg)
 
-	// Consume each error once.
 	testing.expect_value(t, w.last_err, "")
 	testing.expect_value(t, worker_take_error(&w), "")
 }

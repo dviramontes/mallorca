@@ -17,12 +17,10 @@ defmodule MallorcaServer.HostListener do
     case :gen_tcp.listen(port, listen_opts) do
       {:ok, listen} ->
         Logger.info("HostListener: listening for the host on TCP #{port}")
-        # Kick off the (blocking) accept loop without blocking init/1.
         send(self(), :accept)
         {:ok, %{listen: listen, port: port}}
 
       {:error, reason} ->
-        # The web app can still start when the host port is unavailable.
         Logger.error("HostListener: could not listen on #{port}: #{inspect(reason)}")
         :ignore
     end
@@ -35,7 +33,6 @@ defmodule MallorcaServer.HostListener do
     {:ok, pid} =
       DynamicSupervisor.start_child(MallorcaServer.HostConnSupervisor, {HostConn, socket})
 
-    # Activating first could deliver the host’s messages to the listener.
     :ok = :gen_tcp.controlling_process(socket, pid)
     HostConn.activate(pid)
 

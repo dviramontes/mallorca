@@ -63,7 +63,7 @@ test_grid_bounds :: proc(t: ^testing.T) {
 	defer destroy_grid(&grid)
 	testing.expect_value(t, grid_get(grid, -1, 0), EMPTY_GLYPH)
 	testing.expect_value(t, grid_get(grid, 3, 0), EMPTY_GLYPH)
-	grid_set(grid, 5, 5, 'X') // out of bounds: no-op, no crash
+	grid_set(grid, 5, 5, 'X')
 	testing.expect_value(t, grid_get(grid, 5, 5), EMPTY_GLYPH)
 }
 
@@ -75,7 +75,7 @@ test_resize_grid_grow :: proc(t: ^testing.T) {
 	testing.expect_value(t, bigger.height, 3)
 	testing.expect_value(t, grid_get(bigger, 0, 0), u8('A'))
 	testing.expect_value(t, grid_get(bigger, 1, 1), u8('D'))
-	testing.expect_value(t, grid_get(bigger, 2, 2), EMPTY_GLYPH) // new cell
+	testing.expect_value(t, grid_get(bigger, 2, 2), EMPTY_GLYPH)
 }
 
 @(test)

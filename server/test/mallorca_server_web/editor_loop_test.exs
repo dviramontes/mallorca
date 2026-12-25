@@ -13,21 +13,17 @@ defmodule MallorcaServerWeb.EditorLoopTest do
     send_line(host, %{t: "hello"})
     assert %{"t" => "welcome"} = recv_msg(host)
 
-    # Wait for the host to learn the assigned player ID.
     {:ok, lv, _html} = live(conn, ~p"/")
     assert %{"t" => "player_join", "pid" => pid} = recv_msg(host)
 
-    # The editor needs an initial grid before it accepts input.
     send_line(host, %{t: "snapshot", pid: pid, w: 3, h: 1, grid: "...", tick: 0})
     assert eventually(fn -> has_element?(lv, "#session-#{pid}") end)
     lv |> element("#session-#{pid}") |> render_click()
     assert eventually(fn -> has_element?(lv, "#grid") end)
 
-    # The initial cursor position is (0, 0).
     render_hook(lv, "key", %{"key" => "D"})
     assert %{"t" => "edit", "pid" => ^pid, "x" => 0, "y" => 0, "g" => "D"} = recv_msg(host)
 
-    # A host snapshot replaces the local echo.
     send_line(host, %{t: "snapshot", pid: pid, w: 3, h: 1, grid: "D..", tick: 1})
     assert eventually(fn -> render(lv) =~ "D" end)
 

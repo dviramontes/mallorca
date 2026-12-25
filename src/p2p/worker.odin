@@ -1,12 +1,3 @@
-// The worker owns the open pipe. Rust’s runtime.block_on parks the caller
-// until Tokio replies. Keeping these waits off the render thread protects
-// frame and MIDI timing.
-//
-// Pipe::recv borrows the pipe mutably. A concurrent send or roster read
-// through the same handle would violate that borrow.
-//
-// Only bytes, scalars and JSON strings cross threads. The render thread
-// owns grids and peer state.
 #+build darwin
 package p2p
 
@@ -16,29 +7,21 @@ import "core:sync"
 import "core:thread"
 import "core:time"
 
-// Wait about one 60 Hz frame between outbox and shutdown checks when the
-// inbox is idle.
 RECV_TIMEOUT_MS :: 16
 
-// Roster publication interval for presence and the alone timer.
 ROSTER_PERIOD :: time.Second
 
-// Bound both queues and count drops. A lost fragment can invalidate a line,
-// but the next complete snapshot replaces all state.
 INBOX_CAP :: 1024
 OUTBOX_CAP :: 1024
 
-// The FFI rejects oversized frames without truncating them.
 RECV_BUF :: 65536
 
-// One inbound frame, owned by the render thread once drained.
 Inbound :: struct {
 	nick:  string,
 	eof:   bool,
 	bytes: []u8,
 }
 
-// `to == ""` broadcasts; otherwise a directed send to that nickname.
 Send_Req :: struct {
 	to:      string,
 	payload: []u8,
@@ -53,7 +36,6 @@ Request :: union {
 	Merge_Req,
 }
 
-// Each publication advances generation, even if membership is unchanged.
 Roster_Snapshot :: struct {
 	generation: u64,
 	peer_count: int,
@@ -64,7 +46,7 @@ Roster_Snapshot :: struct {
 Worker :: struct {
 	pipe:        ^Pipe,
 	thread:      ^thread.Thread,
-	running:     bool, // atomic
+	running:     bool,
 	in_mu:       sync.Mutex,
 	inbox:       [dynamic]Inbound,
 	in_dropped:  u64,
@@ -92,7 +74,8 @@ request_destroy :: proc(r: Request) {
 	}
 }
 
-// Start once per open pipe.
+// Until worker_stop joins the thread, only the worker may use the pipe.
+// Rust recv borrows it mutably and can block the render thread.
 worker_start :: proc(pipe: ^Pipe) -> ^Worker {
 	w := new(Worker)
 	w.pipe = pipe
@@ -100,8 +83,6 @@ worker_start :: proc(pipe: ^Pipe) -> ^Worker {
 	w.inbox = make([dynamic]Inbound, 0, 32)
 	w.outbox = make([dynamic]Request, 0, 32)
 
-	// Leave init_context unset to share the heap allocator across threads.
-	// Each thread still gets its own temporary arena.
 	t := thread.create(worker_proc)
 	t.data = w
 	w.thread = t
@@ -109,8 +90,6 @@ worker_start :: proc(pipe: ^Pipe) -> ^Worker {
 	return w
 }
 
-// Wait for the current iteration to finish before reclaiming worker
-// storage.
 worker_stop :: proc(w: ^Worker) {
 	if w == nil {
 		return
@@ -121,7 +100,6 @@ worker_stop :: proc(w: ^Worker) {
 		thread.destroy(w.thread)
 		w.thread = nil
 	}
-	// The thread is gone, so the leftovers need no locking.
 	for f in w.inbox {
 		inbound_destroy(f)
 	}
@@ -136,8 +114,7 @@ worker_stop :: proc(w: ^Worker) {
 	free(w)
 }
 
-// Consumes the request even on failure. A full queue destroys it and
-// returns false.
+// The queue takes ownership even on failure. A full queue frees the request.
 worker_enqueue :: proc(w: ^Worker, req: Request) -> bool {
 	sync.mutex_lock(&w.out_mu)
 	defer sync.mutex_unlock(&w.out_mu)
@@ -150,8 +127,7 @@ worker_enqueue :: proc(w: ^Worker, req: Request) -> bool {
 	return true
 }
 
-// Swap the inbox into `dst` under the lock. The caller must release each
-// frame with inbound_destroy.
+// The caller must release each drained frame with inbound_destroy.
 worker_drain_inbox :: proc(w: ^Worker, dst: ^[dynamic]Inbound) {
 	clear(dst)
 	sync.mutex_lock(&w.in_mu)
@@ -159,8 +135,7 @@ worker_drain_inbox :: proc(w: ^Worker, dst: ^[dynamic]Inbound) {
 	sync.mutex_unlock(&w.in_mu)
 }
 
-// The published roster, if it changed since `last_gen`. The caller takes
-// ownership of peers_json/state_json.
+// The caller owns both JSON strings in a fresh snapshot.
 worker_take_roster :: proc(w: ^Worker, last_gen: u64) -> (snap: Roster_Snapshot, ok: bool) {
 	sync.mutex_lock(&w.ros_mu)
 	defer sync.mutex_unlock(&w.ros_mu)
@@ -168,13 +143,11 @@ worker_take_roster :: proc(w: ^Worker, last_gen: u64) -> (snap: Roster_Snapshot,
 		return {}, false
 	}
 	snap = w.roster
-	// Detach the strings before the next publication can free them.
 	w.roster.peers_json = ""
 	w.roster.state_json = ""
 	return snap, true
 }
 
-// The pending worker-side error, transferring ownership. "" when there is none.
 worker_take_error :: proc(w: ^Worker) -> string {
 	sync.mutex_lock(&w.err_mu)
 	defer sync.mutex_unlock(&w.err_mu)
@@ -183,7 +156,6 @@ worker_take_error :: proc(w: ^Worker) -> string {
 	return msg
 }
 
-// Drop counters, for the status line / debugging.
 worker_drops :: proc(w: ^Worker) -> (inbox: u64, outbox: u64) {
 	sync.mutex_lock(&w.in_mu)
 	inbox = w.in_dropped
@@ -194,7 +166,6 @@ worker_drops :: proc(w: ^Worker) -> (inbox: u64, outbox: u64) {
 	return
 }
 
-// Capture the error on the thread that made the failing call.
 @(private = "file")
 worker_fail :: proc(w: ^Worker) {
 	msg := last_error_string(context.allocator)
@@ -208,7 +179,6 @@ worker_fail :: proc(w: ^Worker) {
 worker_publish_roster :: proc(w: ^Worker, peer_count: int, peers, state: string) {
 	sync.mutex_lock(&w.ros_mu)
 	defer sync.mutex_unlock(&w.ros_mu)
-	// A snapshot the render thread never collected: free it rather than leak.
 	delete(w.roster.peers_json)
 	delete(w.roster.state_json)
 	w.roster.generation += 1
@@ -225,7 +195,6 @@ worker_proc :: proc(t: ^thread.Thread) {
 	pending := make([dynamic]Request, 0, 32)
 	defer delete(pending)
 
-	// Publish immediately on startup.
 	last_roster := time.tick_now()
 	due := true
 
@@ -236,7 +205,7 @@ worker_proc :: proc(t: ^thread.Thread) {
 			due = false
 			last_roster = time.tick_now()
 			count := int(peer_count(w.pipe))
-			// The published strings must survive the next arena reset.
+			// The render thread may read these strings after the worker resets its temporary arena.
 			peers := peers_json_string(w.pipe, context.allocator)
 			state := state_json_string(w.pipe, context.allocator)
 			worker_publish_roster(w, count, peers, state)
@@ -301,8 +270,6 @@ worker_push_frame :: proc(w: ^Worker, frame: ^Frame, buf: []u8) {
 	append(&w.inbox, Inbound{nick = nick, eof = frame.eof != 0, bytes = bytes})
 }
 
-// Borrow the NUL-terminated nickname from the frame’s 64-byte field. Clone
-// it to keep it beyond the frame lifetime.
 frame_nick :: proc(frame: ^Frame) -> string {
 	n := 0
 	for n < len(frame.nick) && frame.nick[n] != 0 {

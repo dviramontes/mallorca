@@ -38,6 +38,13 @@ Install the [build requirements](README.md#requirements), then run
 `just setup` to fetch karl2d and fofoca. Use the Justfile recipes to
 include the required `KARL2D_AUDIO_BACKEND=nil` definition.
 
+## App icon
+
+Run `just icon` after editing `assets/icon/render_icon.swift`. At 1024 px,
+the Dock icon body spans 824 px. Smaller icons use size-specific margins.
+Keep the corner radius at 30.13% of the body width and the superellipse
+exponent at 2.85. Only sizes of 256 px and above include a shadow.
+
 ## Pull requests
 
 Explain the user-visible result. Include steps or a patch that reviewers

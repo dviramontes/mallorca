@@ -1,4 +1,3 @@
-// CoreMIDI handles and byte delivery. The host schedules note releases.
 #+build darwin
 package main
 
@@ -8,20 +7,16 @@ import CF "core:sys/darwin/CoreFoundation"
 foreign import midi "system:CoreMIDI.framework"
 foreign import system_lib "system:System.framework"
 
-// CoreMIDI object handles are UInt32 tokens, not pointers.
 MIDIObjectRef :: distinct u32
 MIDIClientRef :: MIDIObjectRef
 MIDIPortRef :: MIDIObjectRef
 MIDIEndpointRef :: MIDIObjectRef
 MIDITimeStamp :: u64
-ItemCount :: u64 // CoreMIDI's ItemCount is unsigned long (64-bit on macOS)
+ItemCount :: u64
 OSStatus :: i32
 
 MIDINotifyProc :: #type proc "c" (message: rawptr, refCon: rawptr)
 
-// CoreMIDI packs the packet list on four-byte boundaries. For one short
-// packet, timeStamp, length and data start at offsets 4, 12 and 14. Natural
-// alignment would shift the length field.
 MIDIPacket :: struct #packed {
 	timeStamp: MIDITimeStamp,
 	length:    u16,
@@ -45,8 +40,6 @@ foreign midi {
 	MIDIClientDispose :: proc(client: MIDIClientRef) -> OSStatus ---
 }
 
-// GarageBand and Logic need a current Mach host timestamp to play the
-// packet reliably.
 @(default_calling_convention = "c")
 foreign system_lib {
 	mach_absolute_time :: proc() -> u64 ---
@@ -54,13 +47,13 @@ foreign system_lib {
 
 Midi :: struct {
 	client:   MIDIClientRef,
-	source:   MIDIEndpointRef, // virtual source, always created
-	port:     MIDIPortRef, // output port for the hardware destination
-	dest:     MIDIEndpointRef, // first hardware destination, if any
+	source:   MIDIEndpointRef,
+	port:     MIDIPortRef,
+	dest:     MIDIEndpointRef,
 	has_dest: bool,
 	ok:       bool,
-	debug:    bool, // --debug: log every MIDI message to stderr
-	sent:     int, // running count of messages emitted (for --debug output)
+	debug:    bool,
+	sent:     int,
 }
 
 @(private = "file")
@@ -73,7 +66,7 @@ midi_init :: proc(debug := false) -> (m: Midi) {
 	name := cfstr("mallorca")
 	defer CF.Release(name)
 	if MIDIClientCreate(name, nil, nil, &m.client) != 0 {
-		return // ok stays false; sends become no-ops
+		return
 	}
 
 	src_name := cfstr("mallorca out")
@@ -107,8 +100,6 @@ midi_shutdown :: proc(m: ^Midi) {
 	m^ = {}
 }
 
-// Translate Mallorca's channel selector to CoreMIDI's zero-based channel.
-// Selector 0 is omni; selectors 1-15 use matching user-facing MIDI channels.
 midi_channel_targets :: proc(selector: u8) -> (targets: [16]u8, count: int) {
 	if selector == 0 {
 		for channel in u8(0) ..< 16 {
@@ -120,8 +111,6 @@ midi_channel_targets :: proc(selector: u8) -> (targets: [16]u8, count: int) {
 	return targets, 1
 }
 
-// Send one short (status + two data bytes) MIDI message to the virtual source
-// and, if present, the hardware destination. `status` contains no channel.
 @(private = "file")
 send_channel3 :: proc(m: ^Midi, status, selector, b1, b2: u8) {
 	if !m.ok {
@@ -132,7 +121,7 @@ send_channel3 :: proc(m: ^Midi, status, selector, b1, b2: u8) {
 		b0 := (status & 0xf0) | channel
 		pkts: MIDIPacketList
 		pkts.numPackets = 1
-		pkts.packet.timeStamp = mach_absolute_time() // "now" in host ticks
+		pkts.packet.timeStamp = mach_absolute_time()
 		pkts.packet.length = 3
 		pkts.packet.data[0] = b0
 		pkts.packet.data[1] = b1
