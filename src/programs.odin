@@ -32,7 +32,7 @@ update_programs :: proc(app: ^App, live: bool) {
 		cells[i] = .Idle
 		if !live || (!was_source && .Emitted not_in m) {continue}
 		switch g {
-		case ':', '%', '!', '?':
+		case ':', '%', '!', '?', '=':
 		case ';':
 			if i % w == w - 1 || grid.cells[i + 1] == orca.EMPTY_GLYPH {continue}
 		case:

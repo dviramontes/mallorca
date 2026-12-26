@@ -6,8 +6,15 @@ All notable changes to Mallorca are documented in this file.
 
 ### 2026-12-25
 
+- The `=` operator now sends OSC to `127.0.0.1:57120`. Change the port with
+  `--osc-port`.
+- Added a granular synthesis prototype for SuperCollider in
+  `examples/grain.scd`, with a matching `examples/grain.orca`.
+- Added `examples/h.scd`, a SuperCollider bass line that follows the notes in
+  `examples/h.orca`.
 - The native editor outlines connected program cells in faint gray.
   MIDI or UDP activity brightens the outline slightly. Toggle with `Cmd/Ctrl+B`.
+- The operator guide (`Cmd/Ctrl+G`) now shrinks to fit any window size.
 
 ### 2026-12-14
 
