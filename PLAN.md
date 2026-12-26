@@ -71,7 +71,7 @@ the shared canvas. M6 and M8 below describe the separate browser relay.
 
 - Modal editing (M7) and shared cursors (M8).
 - Durable relay snapshots and crash recovery (M6 follow-up).
-- Delivery of OSC events.
+- A native granular engine, after the SuperCollider prototype settles its parameters.
 - Desktop platforms beyond macOS. WebAssembly remains an option to explore.
 
 ## Milestones

@@ -8,13 +8,15 @@ PILOT_UDP_PORT :: 49161
 Udp_Output :: struct {
 	socket: net.UDP_Socket,
 	target: net.Endpoint,
+	osc_target: net.Endpoint,
 	ok:     bool,
 	debug:  bool,
 }
 
-udp_init :: proc(debug := false) -> (out: Udp_Output) {
+udp_init :: proc(debug := false, osc_port := OSC_DEFAULT_PORT) -> (out: Udp_Output) {
 	out.debug = debug
 	out.target = net.Endpoint{address = net.IP4_Loopback, port = PILOT_UDP_PORT}
+	out.osc_target = net.Endpoint{address = net.IP4_Loopback, port = osc_port}
 	socket, err := net.make_unbound_udp_socket(.IP4)
 	if err != nil {
 		if debug {

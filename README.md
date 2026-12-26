@@ -94,7 +94,7 @@ In insert mode, `Backspace` moves left before clearing.
 Thin outlines trace groups of cells that share an edge. Resting outputs
 and gaps inside tracks can connect cells. Diagonal neighbors stay separate.
 
-When a group emits MIDI or a nonempty UDP message, its gray outline
+When a group emits MIDI, OSC or a nonempty UDP message, its gray outline
 brightens slightly. The shade holds between beats and resets on edit.
 In a jam, outlines follow your local program.
 
@@ -136,6 +136,25 @@ Run `just run sketch.orca --debug` to log outgoing messages to stderr.
 ## Other outputs
 
 The `;` operator sends UDP strings to Pilot at `127.0.0.1:49161`.
+
+The `=` operator sends OSC to `127.0.0.1:57120`, where SuperCollider's
+language listens by default. Use `--osc-port=N` for another port. `=a2xy` sends the
+integers 33 and 34 to `/a`. The first operand is the path, the second
+is the number of values. Letters carry no case, so `c` and `C` both send 12.
+
+### Granular synthesis
+
+This prototype plays clouds of grains in [SuperCollider](https://supercollider.github.io/).
+
+1. Open [grain.scd](examples/grain.scd) in SuperCollider and evaluate
+   the block with `Cmd+Return`.
+2. Run a copy of the example with `cp -i examples/grain.orca cloud.orca`
+   and `just run cloud.orca`, then press `Space`.
+
+`=g8` takes a voice, a two-digit sample position, grain size, density,
+pitch, level and length. Triggering a live voice again glides it to the
+new values over the length. Pitch changes at once. The script documents
+each range, and sets the sample and the tempo, which OSC does not carry.
 
 ## Quickstart: hosting and joining a room
 
@@ -198,7 +217,7 @@ and [CHANGELOG.md](CHANGELOG.md) for release history.
 
 These ideas are still open in the [roadmap](PLAN.md#outstanding-work).
 
-- Send OSC events from `=`. The simulation generates them, but the host discards them.
+- Add a native granular engine and a dedicated cloud operator.
 - Add modal editing and shared cursors.
 - Restore browser sessions after a relay crash.
 - Port the native app to other desktop platforms.

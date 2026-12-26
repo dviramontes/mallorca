@@ -204,6 +204,7 @@ main :: proc() {
 	net_host := false
 	headless := false
 	room := ""
+	osc_port := OSC_DEFAULT_PORT
 	cli: p2p.Cli_Opts
 	has_create := false
 	has_join := false
@@ -251,6 +252,13 @@ main :: proc() {
 			}
 			cli.max_peers = n
 			room_flag_seen = true
+		case strings.has_prefix(arg, "--osc-port="):
+			n, ok := strconv.parse_int(arg[len("--osc-port="):])
+			if !ok || n < 1 || n > 65535 {
+				fmt.eprintfln("mallorca: invalid --osc-port value %q", arg)
+				os.exit(1)
+			}
+			osc_port = n
 		case arg == "--net-spike":
 			net_spike = true
 		case arg == "--net-host":
@@ -281,7 +289,7 @@ main :: proc() {
 		return
 	}
 	if net_host && headless {
-		run_net_host(debug, room)
+		run_net_host(debug, room, osc_port)
 		return
 	}
 	if !p2p_requested && room_flag_seen {
@@ -355,7 +363,7 @@ main :: proc() {
 	app.zoom = 1
 	app.dirty = true
 	app.midi = midi_init(debug)
-	app.udp = udp_init(debug)
+	app.udp = udp_init(debug, osc_port)
 
 	defer orca.destroy_grid(&app.grid)
 	defer delete(app.marks)
@@ -1133,6 +1141,7 @@ dispatch_events :: proc(
 		case orca.Midi_PB_Event:
 			midi_pitch_bend(midi, e.channel, e.lsb, e.msb)
 		case orca.Osc_Ints_Event:
+			osc_send(udp, e)
 		case orca.Udp_String_Event:
 			chars := e.chars
 			udp_send(udp, chars[:int(e.count)])
@@ -1493,55 +1502,70 @@ draw_operator_overview :: proc(app: ^App, font: k2.Font) {
 	screen_h := f32(k2.get_screen_height())
 	k2.draw_rect({0, 0, screen_w, screen_h}, k2.Color{0x17, 0x17, 0x17, 0xf8})
 
-	padding := f32(MARGIN)
-	text_x_em := f32(1.8)
-	line_h_em := f32(1.3)
-	header_size_em := f32(1.25)
-	header_y_em := f32(1.75)
-
 	measure_size := f32(100)
-	max_line_em: f32
-	for entry in OPERATOR_OVERVIEW {
-		text_em := k2.measure_text(entry.text, measure_size, font).x / measure_size
-		max_line_em = max(max_line_em, text_x_em + text_em)
+	measure_em :: proc(text: string, size: f32, font: k2.Font) -> f32 {
+		return k2.measure_text(text, size, font).x / size
 	}
+	entry_em: f32
+	for entry in OPERATOR_OVERVIEW {
+		entry_em = max(entry_em, GUIDE_TEXT_X_EM + measure_em(entry.text, measure_size, font))
+	}
+	title := "OPERATORS"
+	hint := "Ctrl/Cmd+G or Esc to close"
+	header_em :=
+		measure_em(title, measure_size, font) * GUIDE_HEADER_EM +
+		1 +
+		measure_em(hint, measure_size, font)
 
-	font_size: f32
-	columns := 1
-	for candidate_columns in 1 ..= 4 {
-		candidate_rows := (len(OPERATOR_OVERVIEW) + candidate_columns - 1) / candidate_columns
-		candidate_column_w := (screen_w - padding * 2) / f32(candidate_columns)
-		width_size := max(candidate_column_w - padding, f32(1)) / max_line_em
-		height_em := header_size_em * header_y_em + f32(candidate_rows - 1) * line_h_em + 1
-		height_size := max(screen_h - padding * 2, f32(1)) / height_em
-		candidate_size := min(width_size, height_size)
-		if candidate_size > font_size {
-			font_size = candidate_size
-			columns = candidate_columns
+	g := guide_layout(screen_w, screen_h, entry_em, header_em, len(OPERATOR_OVERVIEW))
+	size := g.font_size
+	k2.draw_text(title, {g.padding, g.padding}, size * GUIDE_HEADER_EM, SECONDARY, font)
+	hint_w := k2.measure_text(hint, size, font).x
+	k2.draw_text(hint, {screen_w - g.padding - hint_w, g.padding}, size, STATUS, font)
+
+	y0 := g.padding + size * GUIDE_HEADER_EM * GUIDE_HEADER_LINE
+	for entry, i in OPERATOR_OVERVIEW {
+		x := g.padding + f32(i / g.rows) * g.column_w
+		y := y0 + f32(i % g.rows) * size * GUIDE_LINE_EM
+		k2.draw_text(entry.glyph, {x, y}, size, SECONDARY, font)
+		k2.draw_text(entry.text, {x + size * GUIDE_TEXT_X_EM, y}, size, FG, font)
+	}
+}
+
+GUIDE_TEXT_X_EM :: f32(1.8)
+GUIDE_LINE_EM :: f32(1.3)
+GUIDE_HEADER_EM :: f32(1.25)
+GUIDE_HEADER_LINE :: f32(1.75)
+GUIDE_COLUMN_GAP_EM :: f32(1.5)
+
+Guide_Layout :: struct {
+	font_size: f32,
+	padding:   f32,
+	column_w:  f32,
+	columns:   int,
+	rows:      int,
+}
+
+// Picks the column count that allows the largest text. There is no minimum
+// size, so the whole guide fits any window.
+guide_layout :: proc(screen_w, screen_h, entry_em, header_em: f32, count: int) -> (g: Guide_Layout) {
+	g.padding = min(f32(MARGIN), min(screen_w, screen_h) * 0.05)
+	w := screen_w - g.padding * 2
+	h := screen_h - g.padding * 2
+	for columns in 1 ..= count {
+		rows := (count + columns - 1) / columns
+		width_em := f32(columns) * entry_em + f32(columns - 1) * GUIDE_COLUMN_GAP_EM
+		height_em := GUIDE_HEADER_EM * GUIDE_HEADER_LINE + f32(rows) * GUIDE_LINE_EM
+		size := min(w / max(width_em, header_em), h / height_em)
+		if size > g.font_size {
+			g.font_size = size
+			g.columns = columns
+			g.rows = rows
 		}
 	}
-	font_size = max(font_size, f32(8))
-
-	rows := (len(OPERATOR_OVERVIEW) + columns - 1) / columns
-	header_size := font_size * header_size_em
-	line_gap := font_size * (line_h_em - 1)
-	line_h := font_size + line_gap
-	column_w := (screen_w - padding * 2) / f32(columns)
-
-	k2.draw_text("OPERATORS", {padding, padding}, header_size, SECONDARY, font)
-	hint := "Ctrl/Cmd+G or Esc to close"
-	hint_w := k2.measure_text(hint, font_size, font).x
-	k2.draw_text(hint, {screen_w - padding - hint_w, padding}, font_size, STATUS, font)
-
-	y0 := padding + header_size * 1.75
-	for entry, i in OPERATOR_OVERVIEW {
-		column := i / rows
-		row := i % rows
-		x := padding + f32(column) * column_w
-		y := y0 + f32(row) * line_h
-		k2.draw_text(entry.glyph, {x, y}, font_size, SECONDARY, font)
-		k2.draw_text(entry.text, {x + font_size * text_x_em, y}, font_size, FG, font)
-	}
+	g.rows = max(g.rows, 1)
+	g.column_w = (w + g.font_size * GUIDE_COLUMN_GAP_EM) / f32(max(g.columns, 1))
+	return
 }
 
 cell_at_pointer :: proc(grid: orca.Grid, layout: Layout, m: k2.Vec2) -> (cx, cy: int) {

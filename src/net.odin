@@ -379,7 +379,7 @@ host_shutdown :: proc(st: ^Host_State) {
 	st.status = .Disconnected
 }
 
-run_net_host :: proc(debug := false, want_room := "") {
+run_net_host :: proc(debug := false, want_room := "", osc_port := OSC_DEFAULT_PORT) {
 	fmt.printfln("net-host: dialing 127.0.0.1:%d ...", NET_DEFAULT_PORT)
 	st, ok := host_connect(want_room)
 	if !ok {
@@ -392,7 +392,7 @@ run_net_host :: proc(debug := false, want_room := "") {
 	fmt.println("net-host: simulating; Ctrl-C to quit ...")
 
 	midi := midi_init(debug)
-	udp := udp_init(debug)
+	udp := udp_init(debug, osc_port)
 	sus: [dynamic]Sus_Note
 	defer udp_shutdown(&udp)
 	defer midi_shutdown(&midi)

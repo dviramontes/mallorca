@@ -61,7 +61,7 @@ test_program_event_sources :: proc(t: ^testing.T) {
 		defer delete(app.programs)
 		defer delete(app.sus)
 		step_tick(&app)
-		expected := Program_Cell.Source if i < 4 else Program_Cell.Idle
+		expected := Program_Cell.Source if i < 5 else Program_Cell.Idle
 		testing.expect_value(t, app.programs[0], expected)
 	}
 }
