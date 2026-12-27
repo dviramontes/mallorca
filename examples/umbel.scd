@@ -30,7 +30,7 @@
 
 (
 // Match the tempo shown in Mallorca's status line. OSC messages don't carry it.
-~bpm = 120;
+~bpm = 150;
 
 // Green light, 530 nm, lowered by 43 octaves.
 ~umbelRoot = 299792458 / 530e-9 / (2 ** 43); // about 64.3 Hz

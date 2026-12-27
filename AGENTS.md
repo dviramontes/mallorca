@@ -140,6 +140,7 @@ number from wall time.
 
 ### Conventions
 
+- Do not add comments to code unless explicitly instructed.
 - Glyphs are `u8`, ASCII only — same as orca-c. Many bit tricks in `sim.odin`
   (case folding, note numbers) are ported verbatim from `sim.c`.
 - Unprefixed Odin imports are relative to the importing file's directory, so

@@ -52,7 +52,7 @@ status_row_y :: proc(hud: f32, row: int) -> f32 {
 	return f32(k2.get_screen_height()) - f32(row) * hud * LINE_EM - MARGIN
 }
 
-BG :: k2.Color{0x17, 0x17, 0x17, 0xff}
+BG :: k2.Color{0x07, 0x07, 0x0c, 0xff}
 FG :: k2.Color{0xf0, 0xf0, 0xf0, 0xff}
 DIM :: k2.Color{0x50, 0x50, 0x50, 0xff}
 RULER :: k2.Color{0x88, 0x88, 0x88, 0xff}
@@ -60,10 +60,10 @@ STATUS :: k2.Color{0xb0, 0xb0, 0xb0, 0xff}
 SECONDARY :: k2.Color{0xe3, 0x7f, 0x9a, 0xff}
 ARGUMENT_HINT :: k2.Color{0xff, 0xbe, 0x5a, 0xff}
 CURSOR_BG :: SECONDARY
-CURSOR_FG :: k2.Color{0x17, 0x17, 0x17, 0xff}
+CURSOR_FG :: BG
 
 OUTPUT_BG :: k2.Color{0xf0, 0xf0, 0xf0, 0xff}
-OUTPUT_FG :: k2.Color{0x17, 0x17, 0x17, 0xff}
+OUTPUT_FG :: BG
 INPUT :: k2.Color{0x6b, 0xd9, 0xd9, 0xff}
 HASTE :: k2.Color{0x3f, 0x9d, 0x9d, 0xff}
 LOCKED :: k2.Color{0x70, 0x70, 0x70, 0xff}
@@ -1500,7 +1500,7 @@ draw_operator_overview :: proc(app: ^App, font: k2.Font) {
 
 	screen_w := f32(k2.get_screen_width())
 	screen_h := f32(k2.get_screen_height())
-	k2.draw_rect({0, 0, screen_w, screen_h}, k2.Color{0x17, 0x17, 0x17, 0xf8})
+	k2.draw_rect({0, 0, screen_w, screen_h}, k2.Color{BG.r, BG.g, BG.b, 0xf8})
 
 	measure_size := f32(100)
 	measure_em :: proc(text: string, size: f32, font: k2.Font) -> f32 {
