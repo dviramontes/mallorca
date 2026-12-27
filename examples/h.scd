@@ -140,6 +140,11 @@ s.waitForBoot {
 		section = which;
 	};
 
+	// Evaluating the block again stops the previous player and cancels its timeouts, which
+	// would otherwise silence the new synth.
+	~lineStop !? { ~lineStop.value };
+	~lineStop = { serial = serial + 1; stop.value };
+
 	OSCdef(\mallorcaLine, { |msg|
 		var which, note, octave, level;
 		if(msg.size < 5) {

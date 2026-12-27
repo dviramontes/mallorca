@@ -147,7 +147,8 @@ s.waitForBoot {
 				step = step + 1;
 			};
 			case
-			{ mode == 0 } { serial = serial + 1; release.value }
+			// As late as the notes, or a note still in the queue would start after the stop.
+			{ mode == 0 } { serial = serial + 1; s.makeBundle(0.05, { release.value }) }
 			// A rest lets the previous note finish.
 			{ semitone.notNil and: { ~leadVoices.notNil } } {
 				mode = mode.clip(1, 2);
