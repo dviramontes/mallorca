@@ -2,8 +2,11 @@
 // both read the same model, so nothing is synchronized after the fact.
 //
 // Put the cursor inside the outer parentheses and press Cmd+Return, then play
-// examples/umbel.orca in Mallorca. Cmd+. or closing the window stops everything;
-// evaluate again after.
+// umbel.orca, umbel-bells.orca or umbel-cells.orca in Mallorca. Cmd+. or closing the
+// window stops everything; evaluate again after.
+//
+// Drag in the window to turn the flower, and let go while moving to keep it spinning.
+// Double-click to level it again. Strikes pan to where their umbel has been turned to.
 //
 //   =u6 goal glide fold dust pitch level      steers the whole flower
 //
@@ -16,12 +19,12 @@
 //
 //   =k2 umbel level                           strikes one umbel
 //
-//   umbel    0-n   24 of them. Each owns one harmonic of the root, low to high, and
+//   umbel    0-n   24 of them. Each owns one note of the tuning, low to high, and
 //                  pans to where it is on screen. Ungrown umbels only click.
-//   level    0-z
+//   level    0-z   0 = rest
 //
 // What the model feeds the sound:
-//   growth               how many harmonics of the drone are audible
+//   growth               how many notes of the drone are audible
 //   segments per second  the noise burst while it grows or collapses
 //   an umbel sprouting   a tick at that umbel's pitch
 
@@ -32,8 +35,42 @@
 // Green light, 530 nm, lowered by 43 octaves.
 ~umbelRoot = 299792458 / 530e-9 / (2 ** 43); // about 64.3 Hz
 
-// One per umbel. Any ratios work.
-~umbelHarmonics = [2, 3, 4, 5, 6, 8, 9, 10, 12, 15, 16, 18, 20, 24, 25, 27, 30, 32, 36, 40, 45, 48, 54, 60];
+// Which of the tunings below to use. Evaluate the block again after a change.
+~umbelTuning = \cells;
+
+// Ratios to the root.
+//   umbels   one per umbel, low to high
+//   drone    fade in one after another as the flower grows
+//   dust     pitches of the crackle
+//   ring     how long strikes and their glow last, 1 = short
+~umbelTunings = (
+	// After Arvo Part's tintinnabuli: a natural minor scale in pure ratios, seven umbels
+	// to the octave, so neighboring umbels are scale steps. Umbels 0 2 4 7 9 b e g i l n
+	// are the tonic triad, for the bell voice. The drone is open fifths and octaves until
+	// the minor third arrives, late in the bloom.
+	bells: (
+		umbels: 24.collect { |i| [1, 9/8, 6/5, 4/3, 3/2, 8/5, 9/5].wrapAt(i) * (2 ** (1 + (i div: 7))) },
+		drone: [1, 3/2, 2, 3, 4, 6, 8, 12, 16, 96/5, 24, 32],
+		dust: [32, 192/5, 48, 64],
+		ring: 2.6
+	),
+	// After Philip Glass: the scale of `bells` with short notes, for running arpeggios. An
+	// umbel plus 0 2 4 7 is a chord. The chords on 0, 2, 3, 4 and 5 are pure, but the one on
+	// 6 has a sour fifth. The drone has no third, so it holds under all of them.
+	cells: (
+		umbels: 24.collect { |i| [1, 9/8, 6/5, 4/3, 3/2, 8/5, 9/5].wrapAt(i) * (2 ** (1 + (i div: 7))) },
+		drone: [1, 3/2, 2, 3, 4, 6, 8, 12, 16, 24, 32, 48],
+		dust: [32, 48, 64, 96],
+		ring: 0.6
+	),
+	// The harmonic series, bright and major.
+	light: (
+		umbels: [2, 3, 4, 5, 6, 8, 9, 10, 12, 15, 16, 18, 20, 24, 25, 27, 30, 32, 36, 40, 45, 48, 54, 60],
+		drone: [1, 2, 3, 4, 5, 6, 8, 10, 12, 15, 20, 24],
+		dust: [32, 40, 48, 60],
+		ring: 1
+	)
+);
 
 ~umbelSpin = 0.12;    // radians per second
 ~umbelTimeout = 6;    // seconds without a message before it collapses
@@ -50,9 +87,13 @@ s.waitForBoot {
 	var pitch = 12, level = 0.5;
 	var growth = 0, speed = 0, lit = 0, rate = 0, yaw = 0, lastMessage = 0;
 	var struck = "";
+	// Mouse rotation. `turn` holds the drag not yet applied, `spin` the speed after letting
+	// go, both as [yaw, tilt].
+	var restTilt = 0.38, tilt = restTilt, held = false, mouse, turn = [0, 0], spin = [0, 0];
 	var step, draw, project, strike, bed, window, view, loop, stop, stopped = false;
 	var toSeconds = { |frames| frames.max(1) * 60 / ~bpm / 4 };
-	var freqOf = { |i| ~umbelRoot * ~umbelHarmonics.wrapAt(i) * (pitch - 12).midiratio };
+	var tuning = ~umbelTunings[~umbelTuning];
+	var freqOf = { |i| ~umbelRoot * tuning[\umbels].wrapAt(i) * (pitch - 12).midiratio };
 
 	~umbelStop !? { ~umbelStop.value };
 
@@ -61,8 +102,8 @@ s.waitForBoot {
 		var env = EnvGen.kr(Env.asr(0.05, 1, 0.8), gate, doneAction: 2);
 		var g = Lag.kr(growth, 0.05);
 		var pitch = Lag.kr(root, 0.3);
-		var ratios = [1, 2, 3, 4, 5, 6, 8, 10, 12, 15, 20, 24];
-		// Harmonic n fades in as growth passes n/12.
+		var ratios = tuning[\drone];
+		// Ratio n fades in as growth passes n/12.
 		var tones = ratios.collect { |ratio, i|
 			var amp = ((g * ratios.size) - i).clip(0, 1) / (ratio ** 0.5) * if(i == 0) { 0.45 } { 0.7 };
 			var drift = LFNoise1.kr(0.3).range(0.4, 1);
@@ -78,7 +119,7 @@ s.waitForBoot {
 			* LagUD.kr(rate, 0.02, 0.15);
 		var crackle = Ringz.ar(
 			Dust2.ar(Lag.kr(dust, 0.2) * 45 ! 2),
-			pitch * TChoose.kr(Dust.kr(8 ! 2), [32, 40, 48, 60]), 0.03
+			pitch * TChoose.kr(Dust.kr(8 ! 2), tuning[\dust]), 0.03
 		) * 0.12;
 		var sig = (drone * 0.22) + (burst * 0.6) + crackle;
 		sig = sig + (FreeVerb2.ar(sig[0], sig[1], 1, 0.85, 0.3) * 0.35);
@@ -150,7 +191,7 @@ s.waitForBoot {
 			births: segs.collect(_.first), columns: columns,
 			head: n * (stem + (size * 0.6)), order: i / count,
 			lit: 0, grown: 0, glow: 0, sprouted: false,
-			// Low harmonics are warm, high ones cool.
+			// Low notes are warm, high ones cool.
 			color: Color.new255(255, 112, 74).blend(Color.new255(120, 190, 255), i / (count - 1))
 		)
 	};
@@ -164,7 +205,7 @@ s.waitForBoot {
 
 	// Rotates and projects to screen units. Works on numbers and on Signals.
 	project = { |x, y, z|
-		var c = cos(yaw), d = sin(yaw), ct = cos(0.38), st = sin(0.38);
+		var c = cos(yaw), d = sin(yaw), ct = cos(tilt), st = sin(tilt);
 		var x1 = (x * c) + (z * d);
 		var z1 = (z * c) - (x * d);
 		var y1 = (y * ct) - (z1 * st);
@@ -182,7 +223,7 @@ s.waitForBoot {
 				// Quieter as the pitch climbs, and with an ungrown umbel.
 				amp: amp * level * ((200 / freq) ** 0.35),
 				pan: (place[0] * 0.6).clip(-0.9, 0.9),
-				decay: decay * (600 / freq).sqrt.clip(0.3, 1.6)
+				decay: decay * tuning[\ring] * (600 / freq).sqrt.clip(0.3, 1.6)
 			]);
 		});
 	};
@@ -203,7 +244,18 @@ s.waitForBoot {
 		if((growth - goal).abs < 0.0005 and: { speed.abs < 0.001 }) { growth = goal; speed = 0 };
 		fold = fold + ((foldGoal - fold) * (1 - exp(dt * -3)));
 		dustNow = dustNow + ((dustGoal * growth - dustNow) * (1 - exp(dt * -4)));
-		yaw = yaw + (~umbelSpin * dt * (1 + (speed.abs * 2)));
+		if(held) {
+			// Averaged over a few frames, so holding still before letting go stops it.
+			spin = spin.blend(turn / dt, 1 - exp(dt * -20));
+		} {
+			turn = turn + (spin * dt);
+			spin = spin * exp(dt * -1.5);
+			yaw = yaw + (~umbelSpin * dt * (1 + (speed.abs * 2)));
+		};
+		yaw = yaw + turn[0];
+		// Stops short of the poles, where dragging sideways would feel reversed.
+		tilt = (tilt + turn[1]).clip(-1.5, 1.5);
+		turn = [0, 0];
 		lit = 0;
 		umbels.do { |m, i|
 			var births = m[\births], n = m[\lit];
@@ -213,7 +265,7 @@ s.waitForBoot {
 			while { n > 0 and: { births[n - 1] >= grown } } { n = n - 1 };
 			m[\lit] = n;
 			m[\grown] = grown;
-			m[\glow] = m[\glow] * exp(dt * -3.5);
+			m[\glow] = m[\glow] * exp(dt * -3.5 / tuning[\ring]);
 			lit = lit + n;
 			// The head starts to open once the stem is done.
 			if(m[\sprouted].not and: { grown > 0.35 }) {
@@ -281,7 +333,7 @@ s.waitForBoot {
 		(dustNow * dustCount).asInteger.do { |i|
 			var d = dust[i], size = d[\size];
 			var p = project.(*(d[\pos] * (0.35 + (growth * 0.65))));
-			Pen.fillColor = Color.gray(0.95, 0.35 + (0.35 * sin((yaw * 25) + d[\phase])));
+			Pen.fillColor = Color.gray(0.95, 0.35 + (0.35 * sin((Main.elapsedTime * 3) + d[\phase])));
 			Pen.fillOval(Rect(p[0] * scale + cx, p[1] * scale.neg + cy, size, size));
 		};
 		[
@@ -320,11 +372,14 @@ s.waitForBoot {
 			m = umbels[i];
 			amp = msg[2] / 35;
 			lastMessage = Main.elapsedTime;
-			if(m[\grown] > 0.35) {
+			case
+			{ amp == 0 } {}
+			{ m[\grown] > 0.35 } {
 				m[\glow] = m[\glow].max(amp);
 				strike.(i, amp * 0.5 * m[\grown]);
 				struck = "umbel %   % Hz".format(i, freqOf.(i).round(0.1));
-			} {
+			}
+			{
 				strike.(i, amp * 0.08, 0.03);
 			};
 		};
@@ -350,6 +405,20 @@ s.waitForBoot {
 		~umbelWindow = window;
 		view = UserView(window, window.view.bounds).resize_(5).background_(Color.new255(7, 7, 12));
 		view.drawFunc = { |v| draw.(v.bounds.width, v.bounds.height) };
+		view.mouseDownAction = { |v, x, y, modifiers, button, clicks|
+			held = true;
+			mouse = [x, y];
+			spin = [0, 0];
+			if(clicks == 2) { tilt = restTilt };
+		};
+		view.mouseMoveAction = { |v, x, y|
+			if(held) {
+				// The front of the flower stays under the pointer.
+				turn = turn + (([x, y] - mouse) / (min(v.bounds.width, v.bounds.height) * 0.33));
+				mouse = [x, y];
+			};
+		};
+		view.mouseUpAction = { held = false };
 		window.onClose = stop;
 		window.front;
 		loop = Routine {
