@@ -1,4 +1,4 @@
-// Stochastic hi-hat, snare and kick for Mallorca, made to run alongside the bass in examples/h.scd.
+// Stochastic hi-hat, snare and kick for Mallorca, made to run alongside the bass in bass.scd.
 //
 // Put the cursor inside the outer parentheses and press Cmd+Return. Both sketches can
 // run at once. Cmd+. stops everything; evaluate both again after.

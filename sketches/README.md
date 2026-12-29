@@ -1,39 +1,65 @@
 # Sketches
 
-Run every command from the repository root.
+Each folder is one project: its synth and the grids that play it. Run every
+command from the repository root.
 
-## rotor: sound as an object
+```sh
+just sketch rotor
+just sketch umbel umbel-bells
+```
 
-[`rotor`](rotor) is its own synthesizer and needs no SuperCollider. It draws
-the last beat of its sound as a turning figure. It runs on macOS. Use two
-terminals:
+The second name picks a grid. Press `Space` to play. Your edits are saved to
+`tmp/`, for example `tmp/umbel-umbel-bells.orca`, and kept for next time. Delete
+that file to start again from the original.
 
-1. Run `mkdir -p bin && odin build sketches/rotor -o:speed -out:bin/rotor && bin/rotor`
-2. Run a copy of the grid with `cp -i sketches/rotor/rotor.orca figure.orca`
-   and `just run figure.orca --osc-port=57130`, then press `Space`.
+| Sketch | Synth | Grids |
+| --- | --- | --- |
+| [`rotor`](rotor) | Odin, and a SuperCollider original | `stochastic` (default), `rotor` |
+| [`umbel`](umbel) | SuperCollider | `umbel` (default), `umbel-bells`, `umbel-cells` |
+| [`grain`](grain) | SuperCollider | `grain` |
+| [`dnb`](dnb) | SuperCollider: bass, drums and lead | `dnb` (default), `bass` |
 
-`=r5` takes a note, three harmonics and a shape, `=h1` a force, and `=c3`
-a turn, zoom and ink. Run `bin/rotor --help` for each range and the options.
+For SuperCollider sketches, the command opens the scripts. Evaluate each block
+with `Cmd+Return` before playing. If nothing plays, evaluate `NetAddr.langPort`
+and pass that number, as in `just sketch umbel --osc-port=57121`. In `dnb`,
+`blackhole.scd` is optional and sends the sound to BlackHole.
 
-## rotor in SuperCollider: sine waves and stochastic beats
+For rotor, flags go to the synth, as in `just sketch rotor --bpm=100`.
 
-[`rotor.scd`](rotor/rotor.scd) takes the same idea into
-[SuperCollider](https://supercollider.github.io/), after Richard Devine. Every
-sound but the voice is a sine, including the drums, and the last beat of the output draws
-itself.
+## rotor: sine waves, stochastic beats and sound as an object
+
+[`rotor`](rotor) is a synthesizer that draws the last beat of its own sound as
+a turning figure. Every sound is a sine, including the drums, except for one
+sampled voice played as grains. It runs on macOS. `just sketch rotor` starts it
+with Mallorca, and quitting Mallorca stops both.
+
+Orca keeps the time and rotor rolls the dice. `=d4` takes a step, density,
+chaos and burst, and rolls once for each drum and the voice. With no chaos
+every bar is the same. With more, the pattern mutates and drifts back.
+
+| Message | Effect |
+| --- | --- |
+| `=r5` | A new figure: a note, three harmonics and a shape |
+| `=d4` | Rolls the dice for one step |
+| `=w3` | Bends and folds the figure, and adds a room |
+| `=x2` | Loops the last moment of the output |
+| `=v7` | A cloud of grains, which can freeze, stretch and scatter the voice |
+| `=m2` | How loud the voice is, and how far the rest dips under it |
+| `=h1` | A kick that also spins the figure |
+| `=c3` | The camera: turn, zoom and ink |
+
+Run `bin/rotor --help` for each range and the options. `rotor.orca` is a
+simpler grid without the dice.
+
+The voice is `samples/149090__creativeheroes__control-vocoder.wav`, which is
+not in the repository. Use another file with `--sample=PATH`. Without one, the
+rest plays on.
+
+## rotor.scd: the same in SuperCollider
+
+[`rotor.scd`](rotor/rotor.scd) is the original of the Odin program. It takes
+the same messages, except `=m2`, and is easier to change while it plays.
 
 1. Open `sketches/rotor/rotor.scd` and evaluate the block with `Cmd+Return`.
-2. Run a copy of the grid with `cp -i sketches/rotor/stochastic.orca dice.orca`
-   and `just run dice.orca`, then press `Space`.
-
-Orca keeps the time and SuperCollider rolls the dice. `=d4` takes a step,
-density, chaos and burst, and rolls once for each of five drums and a sampled
-voice. With no chaos
-every bar is the same. With more, the pattern mutates and drifts back. `=w3`
-bends and folds the figure's sines, and `=x2` loops the last moment of the
-output. `=v7` plays a cloud of grains from the voice, which can
-freeze, stretch and scatter it. `=r5`, `=h1` and `=c3` work as above, so `rotor.orca` plays here too.
-The script documents each range, and sets the tempo, which OSC does not carry.
-
-The voice is `samples/149090__creativeheroes__control-vocoder.wav`, which git
-ignores. Set `~rotorSample` to use another file. Without one, the rest plays on.
+2. Run `just run tmp/rotor-stochastic.orca`, then press `Space`. If nothing plays, evaluate
+   `NetAddr.langPort` and pass that number with `--osc-port`.

@@ -146,10 +146,9 @@ is the number of values. Letters carry no case, so `c` and `C` both send 12.
 
 This prototype plays clouds of grains in [SuperCollider](https://supercollider.github.io/).
 
-1. Open [grain.scd](examples/grain.scd) in SuperCollider and evaluate
+1. Open [grain.scd](sketches/grain/grain.scd) in SuperCollider and evaluate
    the block with `Cmd+Return`.
-2. Run a copy of the example with `cp -i examples/grain.orca cloud.orca`
-   and `just run cloud.orca`, then press `Space`.
+2. Run `just sketch grain`, then press `Space`. It opens a copy of the grid.
 
 `=g8` takes a voice, a two-digit sample position, grain size, density,
 pitch, level and length. Triggering a live voice again glides it to the

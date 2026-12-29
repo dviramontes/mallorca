@@ -1,7 +1,7 @@
-// Wandering just-intonation line that follows the notes in examples/h.orca.
+// Wandering just-intonation line that follows the notes in bass.orca.
 //
 // Put the cursor inside the outer parentheses and press Cmd+Return, then play
-// h.orca in Mallorca. Cmd+. stops everything; evaluate again after.
+// bass.orca in Mallorca. Cmd+. stops everything; evaluate again after.
 //
 //   =p4 section note octave level
 //

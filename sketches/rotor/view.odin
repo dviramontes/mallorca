@@ -43,7 +43,6 @@ View :: struct {
 	buffer:      u32,
 	font:        u32,
 	cell_w:      f32,
-	seen_figure: int,
 	frame:       int,
 	layout:      [CELLS]Cell,
 	used:        int,
@@ -103,7 +102,6 @@ uniform :: proc(program: u32, name: cstring, value: $T) {
 
 view_init :: proc(v: ^View, points: int) {
 	v.points = points
-	v.seen_figure = -1
 	gl.Enable(gl.BLEND)
 	gl.Enable(gl.PROGRAM_POINT_SIZE)
 	gl.PixelStorei(gl.UNPACK_ALIGNMENT, 1)
@@ -212,7 +210,7 @@ draw :: proc(
 	viewport: [4]i32,
 ) {
 	figure := &s.figure
-	have := min(s.beat, f64(max(figure.age - (s.count - 1 - now), 2)))
+	have := min(s.beat, f64(max(now, 2)))
 	gl.ActiveTexture(gl.TEXTURE0)
 	gl.BindTexture(gl.TEXTURE_2D, v.samples)
 	gl.TexSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 256, 256, gl.RG, gl.FLOAT, ring)
@@ -247,8 +245,7 @@ draw :: proc(
 	gl.BlendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA)
 	gl.UseProgram(v.blend)
 	gl.BindTexture(gl.TEXTURE_2D, v.fresh.texture)
-	uniform(v.blend, "share", f32(0.45) if figure.id == v.seen_figure else f32(1))
-	v.seen_figure = figure.id
+	uniform(v.blend, "share", f32(0.45))
 	gl.DrawArrays(gl.TRIANGLES, 0, 3)
 
 	gl.BindFramebuffer(gl.FRAMEBUFFER, target)
@@ -291,25 +288,6 @@ lay_out :: proc(v: ^View, s: ^Snapshot) {
 	if s.ink {
 		fg, dim, hot = {20, 20, 26}, {128, 126, 122}, {196, 62, 28}
 	}
-	shape := shapes[s.figure.shape]
-	recent: [Sound]bool
-	value: [Sound]f64
-	for r, kind in s.recent {
-		if s.count - r.at < SR * 12 / 100 {
-			recent[kind], value[kind] = true, r.value
-		}
-	}
-
-	if s.size > 0.03 {
-		x0, y0, x1, y1 := f32(s.box.x0), f32(s.box.y0), f32(s.box.x1), min(f32(s.box.y1), 1150)
-		put(v, x0, y0, x1 - x0, 1, dim)
-		put(v, x0, y1, x1 - x0, 1, dim)
-		put(v, x0, y0, 1, y1 - y0, dim)
-		put(v, x1, y0, 1, y1 - y0, dim)
-		label := fmt.tprintf("%s %.2f", shape.name, s.same)
-		text(v, max(x0, 8), max(y0 - 26, 40), label, hot if recent[.Jolt] else fg, 19)
-	}
-
 	chord := ""
 	levels := LEVELS
 	for k, i in s.figure.k {
@@ -323,41 +301,50 @@ lay_out :: proc(v: ^View, s: ^Snapshot) {
 			)
 		}
 	}
-	Row :: struct {
-		left, right: string,
-		kind:        Sound,
-	}
-	rows := [?]Row {
-		{
-			fmt.tprintf("z = %s", chord if chord != "" else "0"),
-			fmt.tprintf("hit(%.0f)", value[.Hit]),
-			.Hit,
-		},
-		{fmt.tprintf("z *= %s", shape.source), "", nil},
-		{fmt.tprintf("spin = %.1f, %.1f, %.1f", s.spin[0], s.spin[1], s.spin[2]), "tick()", .Tick},
-		{fmt.tprintf("turn = %.1f", s.turn), "click()", .Click},
-		{fmt.tprintf("size = %.2f", s.size), fmt.tprintf("tone(%.0f)", value[.Tone]), .Tone},
-		{fmt.tprintf("same = %.2f", s.same), "jolt() -> spin", .Jolt},
+	rows := [?]string {
+		fmt.tprintf("z = %s   %.1f Hz", chord if chord != "" else "0", s.figure.root),
+		fmt.tprintf("z *= %s", shapes[s.figure.shape].source),
+		fmt.tprintf("density %.2f   chaos %.2f   burst %.2f", s.density, s.chaos, s.burst),
+		fmt.tprintf("heat %.2f   fold %.2f   space %.2f", s.wire[0], s.wire[1], s.wire[2]),
+		fmt.tprintf("voice %.2f   duck %.2f", s.mix[0], s.mix[1]),
 	}
 	for row, i in rows {
-		y := f32(1180 + i * 40)
-		end := 60 + text(v, 60, y, row.left, fg)
-		if row.right == "" {
+		text(v, 60, f32(1180 + i * 40), row, fg)
+	}
+
+	names := [Part]string {
+		.Kick  = "kick",
+		.Snap  = "snap",
+		.Hiss  = "hiss",
+		.Ping  = "ping",
+		.Zap   = "zap",
+		.Voice = "voice",
+	}
+	paper := LIGHT if s.ink else DARK
+	for name, part in names {
+		if part == .Voice && !s.voiced {
 			continue
 		}
-		if recent[row.kind] {
-			put(v, 692, y - 3, f32(len(row.right)) * v.cell_w / 2 + 16, 36, hot)
-			put(v, end + 14, y + 14, 692 - end - 14, 2, hot)
+		y := f32(1420 + int(part) * 54)
+		fired := s.fired[part]
+		since := s.count - fired.at
+		recent := since > -CHUNK && since < SR * 15 / 100
+		text(v, 60, y - 26, name, hot if recent && fired.step < 0 else fg)
+		for chance, i in s.odds[part] {
+			x := f32(180 + i * 48)
+			tall := max(f32(chance) * 40, 2)
+			color := hot
+			if !(recent && fired.step == i) {
+				color = paper + (fg - paper) * (0.6 if i == s.step else 0.22)
+			}
+			put(v, x, y - tall, 42, tall, color)
 		}
-		text(v, 700, y, row.right, {255, 255, 255} if recent[row.kind] else dim)
+		put(v, 180, y - f32(1 - s.density) * 40, 762, 1, hot)
 	}
 
 	for i in 0 ..< HISTORY {
 		l := s.history[(s.looks + i) % HISTORY]
 		x := 60 + f32(i) * 880 / HISTORY
-		put(v, x, 1483 - l.peak.x * 38, 2, (l.peak.x + l.peak.y) * 38 + 2, fg)
-		for kind in l.fired {
-			put(v, x, 1536 + f32(kind) * 9, 2, 5, hot if kind == .Hit || kind == .Jolt else fg)
-		}
+		put(v, x, 1790 - l.peak.x * 38, 2, (l.peak.x + l.peak.y) * 38 + 2, hot if l.hit else dim)
 	}
 }

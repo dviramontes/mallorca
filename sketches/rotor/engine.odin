@@ -11,9 +11,11 @@ CHUNK :: 480
 LOOK :: 3
 RING :: 1 << 16
 HISTORY :: 240
-VOICES :: 96
 SMOOTH :: 96
 AGE_STEP :: 11
+FADE :: 144
+LATE :: 0.03
+PICTURE_HZ :: 1400.0
 
 W :: 1080
 H :: 1920
@@ -22,44 +24,25 @@ CENTER :: [2]f64{540, 640}
 LEVELS :: [3]f64{1, 0.9, 0.4}
 INERTIA :: [3]f64{1, -1.7, 2.6}
 
-Sound :: enum u8 {
-	Hit,
-	Tone,
-	Click,
-	Tick,
-	Jolt,
-}
-
-Voice :: struct {
-	kind:  Sound,
-	value: f64,
-	pan:   f64,
-	age:   int,
-	noise: f64,
-}
-
 Figure :: struct {
 	root:  f64,
 	k:     [3]f64,
 	level: [3]f64,
 	shape: int,
 	phase: [3]f64,
-	age:   int,
-	id:    int,
+	bend:  [3]f64,
+	start: int,
+	stop:  int,
 }
 
 Look :: struct {
-	peak:  [2]f32,
-	fired: bit_set[Sound;u8],
+	peak: [2]f32,
+	hit:  bool,
 }
 
-Recent :: struct {
-	at:    int,
-	value: f64,
-}
-
-Box :: struct {
-	x0, y0, x1, y1: f64,
+Fired :: struct {
+	at:   int,
+	step: int,
 }
 
 Snapshot :: struct {
@@ -70,11 +53,16 @@ Snapshot :: struct {
 	turn:    f64,
 	zoom:    f64,
 	ink:     bool,
-	box:     Box,
-	same:    f64,
 	size:    f64,
-	spin:    [3]f64,
-	recent:  [Sound]Recent,
+	step:    int,
+	density: f64,
+	chaos:   f64,
+	burst:   f64,
+	wire:    [3]f64,
+	mix:     [2]f64,
+	odds:    Odds,
+	fired:   [Part]Fired,
+	voiced:  bool,
 	history: [HISTORY]Look,
 	looks:   int,
 }
@@ -89,39 +77,62 @@ Exchange :: struct {
 FRESH :: 4
 
 Engine :: struct {
-	using state: Snapshot,
-	inbox:       Inbox,
-	shared:      Exchange,
-	ring:        [RING][2]f32,
-	smooth:      [SMOOTH]f64,
-	leaving:     Figure,
-	rotor:       [3]f64,
-	to_turn:     f64,
-	to_zoom:     f64,
-	drag:        f64,
-	voices:      [VOICES]Voice,
-	voice_count: int,
-	random:      rand.Default_Random_State,
-	heard_size:  f64,
-	last_turn:   f64,
-	turns:       int,
-	quiet:       int,
-	fired:       bit_set[Sound;u8],
-	peak:        [2]f32,
-	xs, ys:      [RING / AGE_STEP + 1]f64,
-	out:         [CHUNK][2]f32,
-	out_read:    int,
-	slowest:     time.Duration,
-	overruns:    int,
+	using state:   Snapshot,
+	inbox:         Inbox,
+	shared:        Exchange,
+	ring:          [RING][2]f32,
+	smooth:        [SMOOTH]f64,
+	figures:       [4]Figure,
+	spin:          [3]f64,
+	heat:          f64,
+	fold:          f64,
+	drifts:        [3]Drift,
+	to_turn:       f64,
+	to_zoom:       f64,
+	drag:          f64,
+	drums:         [96]Drum,
+	drum_count:    int,
+	rolls:         [8]Roll,
+	roll_count:    int,
+	clouds:        [32]Cloud,
+	cloud_count:   int,
+	rolling_until: int,
+	sample:        [][2]f64,
+	span:          [2]f64,
+	master:        Master,
+	random:        rand.Default_Random_State,
+	begun:         time.Tick,
+	lead:          f64,
+	tick:          f64,
+	ticks:         int,
+	hit:           bool,
+	peak:          [2]f32,
+	xs, ys:        [RING / AGE_STEP + 1]f64,
+	out:           [CHUNK][2]f32,
+	out_read:      int,
+	slowest:       time.Duration,
+	overruns:      int,
 }
 
 engine_init :: proc(e: ^Engine, bpm: f64, seed: u64) {
 	e.beat = SR * 60 / bpm
 	e.random = rand.create(seed)
 	e.zoom, e.to_zoom = 420, 420
-	e.same = 1
-	e.box = {CENTER.x, CENTER.y, CENTER.x, CENTER.y}
-	e.figure = figure_make(0, {}, SILENCE, {})
+	e.odds = ODDS
+	e.span = {0, 1.25}
+	e.master.gain = 1
+	e.mix = {2, 0.5}
+	for &f in e.figures {
+		f = figure_make(0, {}, SILENCE)
+		f.stop = -FADE
+	}
+	e.figure = e.figures[0]
+	for &f in e.fired {
+		f = {-SR, -1}
+	}
+	for &d in e.drifts {
+		d = {0.6, 0.6, 1, 0.6}
+	}
 	e.out_read = CHUNK
 	total := 0.0
 	for &h, i in e.smooth {
@@ -131,11 +142,9 @@ engine_init :: proc(e: ^Engine, bpm: f64, seed: u64) {
 	for &h in e.smooth {
 		h /= total
 	}
-	for &r in e.recent {
-		r.at = -SR
-	}
 	e.shared.writing, e.shared.spare, e.shared.reading = 0, 1, 2
-	e.clock = time.tick_now()
+	e.begun = time.tick_now()
+	e.clock = e.begun
 	publish(e)
 }
 
@@ -151,7 +160,7 @@ latest :: proc(e: ^Engine) -> ^Snapshot {
 	return &e.shared.slots[e.shared.reading]
 }
 
-figure_make :: proc(note: f64, harmonics: [3]f64, shape: int, phase: [3]f64) -> (f: Figure) {
+figure_make :: proc(note: f64, harmonics: [3]f64, shape: int) -> (f: Figure) {
 	f.root = 440 * math.pow(2, (note - 45) / 12)
 	f.k = harmonics * {1, -1, 1}
 	total := 0.0
@@ -162,41 +171,70 @@ figure_make :: proc(note: f64, harmonics: [3]f64, shape: int, phase: [3]f64) -> 
 	}
 	f.level /= max(total, 1)
 	f.shape = shape
-	f.phase = phase
+	f.stop = max(int)
 	return
 }
 
-figure_play :: proc(
-	f: ^Figure,
-	spin: [3]f64,
-	beat: f64,
-	smooth: ^[SMOOTH]f64,
-	out: ^[CHUNK][2]f64,
-) {
+figure_play :: proc(e: ^Engine, f: ^Figure, out: ^[CHUNK][2]f64) {
+	if e.count + CHUNK <= f.start || e.count >= f.stop + FADE {
+		return
+	}
 	raw: [CHUNK + SMOOTH - 1]f64
 	for &r, i in raw {
-		b := f64(f.age + i - (SMOOTH - 1)) / beat
+		b := f64(e.count - f.start + i - (SMOOTH - 1)) / e.beat
 		r = shapes[f.shape].level(b) * clamp(9 - b, 0, 1) if b >= 0 else 0
 	}
-	speed := (math.TAU * f.root * f.k + spin) / SR
+	speed := math.TAU * (f.root * f.k + e.spin / math.TAU) / SR
+	bend_speed: [3]f64
+	hot: [3]f64
+	detune := [3]f64{1, 1.003, 0.998}
+	for i in 0 ..< 3 {
+		bend_speed[i] = math.TAU * f.root * max(abs(f.k[(i + 2) % 3]), 0.5) * detune[i] / SR
+		hot[i] = e.heat * 4 * e.drifts[i].value
+	}
+	mix := min(e.fold * 4, 1)
+	drive := math.PI * (0.5 + e.fold * 3)
 	for &o, i in out {
+		at := e.count + i
+		fade := 1 - clamp(f64(at - f.stop) / FADE, 0, 1)
 		z: [2]f64
 		for j in 0 ..< 3 {
 			if f.level[j] != 0 {
-				s, c := math.sincos(f.phase[j] + speed[j] * f64(i + 1))
+				s, c := math.sincos(
+					f.phase[j] + (hot[j] * math.sin(f.bend[j]) if hot[j] > 0 else 0),
+				)
 				z += f.level[j] * [2]f64{c, s}
 			}
+			f.phase[j] += speed[j]
+			f.bend[j] += bend_speed[j]
+		}
+		if mix > 0 {
+			folded := [2]f64{math.sin(z.x * drive), math.sin(z.y * drive)}
+			z = z + (folded - z) * mix
 		}
 		env := 0.0
-		for h, j in smooth {
+		for h, j in e.smooth {
 			env += h * raw[i + j]
 		}
-		o = z * env
+		o += z * env * fade
 	}
-	for &p, j in f.phase {
-		p = math.mod(p + speed[j] * CHUNK, math.TAU)
+	for j in 0 ..< 3 {
+		f.phase[j] = math.mod(f.phase[j], math.TAU)
+		f.bend[j] = math.mod(f.bend[j], math.TAU)
 	}
-	f.age += CHUNK
+}
+
+schedule :: proc(e: ^Engine, arrived: time.Tick) -> int {
+	frame := e.beat / SR / 4
+	now := time.duration_seconds(time.tick_diff(e.begun, arrived))
+	due := e.tick + math.round((now - e.tick) / frame) * frame
+	if abs(now - due) > frame / 3 {
+		e.tick, e.ticks = now, 1
+	} else if due - e.tick > frame / 2 {
+		e.ticks += 1
+		e.tick = due + (now - due) * max(0.1, 1 / f64(e.ticks))
+	}
+	return max(int((e.tick + e.lead + LATE) * SR), e.count)
 }
 
 receive :: proc(e: ^Engine, m: Message) {
@@ -204,15 +242,52 @@ receive :: proc(e: ^Engine, m: Message) {
 	for value, i in m.values {
 		v[i] = f64(value)
 	}
+	start := schedule(e, m.arrived)
 	switch m.path {
 	case 'r':
-		id := e.figure.id + 1
-		e.leaving = e.figure
-		e.figure = figure_make(v[0], {v[1], v[2], v[3]}, int(m.values[4]) % len(shapes), e.rotor)
-		e.figure.id = id
+		f := figure_make(v[0], {v[1], v[2], v[3]}, int(m.values[4]) % len(shapes))
+		f.start = start
+		oldest := 0
+		for &old, i in e.figures {
+			old.stop = min(old.stop, start)
+			if old.stop < e.figures[oldest].stop {
+				oldest = i
+			}
+		}
+		e.figures[oldest] = f
+		e.figure = f
+	case 'd':
+		e.step = int(m.values[0]) % STEPS
+		e.density, e.chaos, e.burst = v[1] / 35, v[2] / 35, v[3] / 35
+		roll_dice(e, start)
+	case 'w':
+		e.wire = {v[0], v[1], v[2]} / 35
+	case 'm':
+		e.mix = {v[0] / 12, v[1] / 35}
+	case 'x':
+		if v[0] > 0 && v[1] > 0 {
+			e.master.next_at = start
+			e.master.next_size = max(int(v[0] * e.beat / 64), 32)
+			e.master.next_for = min(int(v[1] * e.beat / 4), 6 * SR)
+		}
+	case 'v':
+		if v[1] > 0 && v[6] > 0 && len(e.sample) > 0 {
+			cloud := Cloud {
+				rate    = math.pow(2, (v[2] - 12) / 12),
+				speed   = v[3] / 12,
+				grain   = 0.004 * math.pow(50, v[4] / 35),
+				scatter = v[5] / 35,
+				amp     = v[6] / 35,
+			}
+			start_cloud(e, cloud, math.mod(v[0], STEPS), v[1] * e.beat / SR / 4, start)
+			e.fired[.Voice] = {start, -1}
+		}
 	case 'h':
-		e.spin += INERTIA * v[0] * 0.5
-		fire(e, .Hit, v[0])
+		if v[0] > 0 {
+			e.spin += INERTIA * v[0] * 0.5
+			start_drum(e, .Kick, min(v[0] / 20, 1.2), 0, 1, start)
+			e.hit = true
+		}
 	case 'c':
 		e.to_turn = (v[0] - 18) * 5
 		e.to_zoom = 220 + v[1] * 16
@@ -220,118 +295,34 @@ receive :: proc(e: ^Engine, m: Message) {
 	}
 }
 
-fire :: proc(e: ^Engine, kind: Sound, value: f64) {
-	e.fired += {kind}
-	e.recent[kind] = {e.count, value}
-	if e.voice_count == VOICES {
-		return
-	}
-	gen := rand.default_random_generator(&e.random)
-	voice := Voice {
-		kind  = kind,
-		value = value,
-		pan   = 0.5,
-		noise = rand.norm_float64(gen),
-	}
-	switch kind {
-	case .Tone:
-		for voice.value > 2400 {
-			voice.value /= 2
-		}
-		voice.pan = rand.float64_range(0.2, 0.8, gen)
-	case .Click:
-		voice.pan = 0.2 + 0.6 * min(value / 110, 1)
-	case .Tick:
-		voice.pan = 0.75
-	case .Hit, .Jolt:
-	}
-	e.voices[e.voice_count] = voice
-	e.voice_count += 1
-}
-
-voice_sample :: proc(v: ^Voice, gen: rand.Generator) -> (s: f64) {
-	t := f64(v.age) / SR
-	switch v.kind {
-	case .Hit:
-		s = 0.75 * math.sin(math.TAU * (48 * t + 5.5 * (1 - math.exp(-t * 32)))) * math.exp(-t * 9)
-		if t < 0.05 {
-			s += 0.18 * rand.norm_float64(gen) * math.exp(-t * 260)
-		}
-		s *= min(v.value / 12, 1.3)
-	case .Tone:
-		bend := 1.2 * math.sin(2 * math.TAU * v.value * t) * math.exp(-t * 20)
-		s = 0.13 * math.sin(math.TAU * v.value * t + bend) * math.exp(-t * 12)
-	case .Click:
-		s = 0.10 * math.sin(math.TAU * 3100 * t) * math.exp(-t * 420)
-	case .Tick:
-		s = 0.07 * math.sin(math.TAU * 6200 * t) * math.exp(-t * 700)
-	case .Jolt:
-		noise := rand.norm_float64(gen)
-		s = 0.11 * (1 - v.value) * (noise - v.noise) * math.exp(-t * 26)
-		v.noise = noise
-	}
-	return s * min(f64(v.age) / 47, 1)
-}
-
-play_voices :: proc(e: ^Engine, out: ^[CHUNK][2]f64, duck: ^[CHUNK]f64) {
-	gen := rand.default_random_generator(&e.random)
-	for i := 0; i < e.voice_count; {
-		v := &e.voices[i]
-		gain := [2]f64{math.sqrt(1 - v.pan), math.sqrt(v.pan)} * 1.41
-		for j in 0 ..< CHUNK {
-			if v.kind == .Hit {
-				duck[j] = min(duck[j], 1 - 0.55 * math.exp(-f64(v.age) / SR * 11))
-			}
-			out[j] += voice_sample(v, gen) * gain
-			v.age += 1
-		}
-		if v.age >= SR / 2 {
-			e.voice_count -= 1
-			e.voices[i] = e.voices[e.voice_count]
-		} else {
-			i += 1
-		}
-	}
-}
-
 make_chunk :: proc(e: ^Engine) {
+	now := time.duration_seconds(time.tick_since(e.begun))
+	lead := f64(e.count) / SR - now
+	e.lead = lead if abs(lead - e.lead) > 0.05 else e.lead + (lead - e.lead) * 0.02
 	for {
 		message := inbox_pop(&e.inbox) or_break
 		receive(e, message)
 	}
-	body: [CHUNK][2]f64
-	figure_play(&e.figure, e.spin, e.beat, &e.smooth, &body)
-	if e.leaving.age > 0 {
-		old: [CHUNK][2]f64
-		figure_play(&e.leaving, e.spin, e.beat, &e.smooth, &old)
-		for i in 0 ..< 144 {
-			body[i] += old[i] * (1 - f64(i) / 144)
-		}
-		e.leaving = {}
+	e.voiced = len(e.sample) > 0
+	rates := [3]f64{1.3, 0.9, 2.1}
+	for &d, i in e.drifts {
+		play_drift(e, &d, rates[i])
 	}
-	e.rotor += e.spin * CHUNK / SR
+	e.heat += (e.wire[0] - e.heat) * 0.2
+	e.fold += (e.wire[1] - e.fold) * 0.2
+	body, beats, voice: [CHUNK][2]f64
+	for &f in e.figures {
+		figure_play(e, &f, &body)
+	}
 	e.spin *= math.pow(f64(0.92), f64(CHUNK) / 1600)
-	for z, i in body {
-		sample := [2]f32{f32(z.x), f32(z.y)}
-		e.ring[(e.count + i) % RING] = sample
-		e.peak = {max(e.peak.x, abs(sample.x)), max(e.peak.y, abs(sample.y))}
-	}
+	play_voices(e, &beats, &voice)
+	play_master(e, &body, &beats, &voice)
 	ease := 1 - math.exp(-f64(CHUNK) / SR / 0.55)
 	e.turn += (e.to_turn + sync.atomic_load(&e.drag) - e.turn) * ease
 	e.zoom += (e.to_zoom - e.zoom) * ease
 	e.count += CHUNK
 	if e.count / CHUNK % LOOK == 0 {
 		look(e)
-	}
-	triggered: [CHUNK][2]f64
-	duck: [CHUNK]f64
-	for &d in duck {
-		d = 1
-	}
-	play_voices(e, &triggered, &duck)
-	for &o, i in e.out {
-		mixed := (triggered[i] + 0.52 * body[i] * duck[i]) * 1.25
-		o = {f32(math.tanh(mixed.x) * 0.6), f32(math.tanh(mixed.y) * 0.6)}
 	}
 	e.clock = time.tick_now()
 	publish(e)
@@ -356,59 +347,24 @@ percentile :: proc(sorted: []f64, share: f64) -> f64 {
 	return math.lerp(sorted[i], sorted[next], at - f64(i))
 }
 
-overlap :: proc(p, q: Box) -> f64 {
-	area :: proc(b: Box) -> f64 {return (b.x1 - b.x0) * (b.y1 - b.y0)}
-	inter := max(0, min(p.x1, q.x1) - max(p.x0, q.x0)) * max(0, min(p.y1, q.y1) - max(p.y0, q.y0))
-	return inter / max(area(p) + area(q) - inter, 1e-9)
-}
-
 look :: proc(e: ^Engine) {
-	span := min(e.beat, f64(e.figure.age))
+	span := min(e.beat, f64(e.count))
 	n := 0
-	loudest: f64
 	for age := 0; f64(age) < span; age += AGE_STEP {
 		sample := e.ring[(e.count - 1 - age) %% RING]
-		z := [2]f64{f64(sample.x), f64(sample.y)}
-		p := project(z, f64(age) / e.beat, e.turn, e.zoom)
+		p := project({f64(sample.x), f64(sample.y)}, f64(age) / e.beat, e.turn, e.zoom)
 		e.xs[n], e.ys[n] = p.x, p.y
-		loudest = max(loudest, z.x * z.x + z.y * z.y)
 		n += 1
 	}
 	xs, ys := e.xs[:n], e.ys[:n]
 	slice.sort(xs)
 	slice.sort(ys)
-	box := Box {
-		percentile(xs, 0.01),
-		percentile(ys, 0.01),
-		percentile(xs, 0.99),
-		percentile(ys, 0.99),
-	}
-	e.same, e.box = overlap(e.box, box), box
-	e.size = math.sqrt((box.x1 - box.x0) * (box.y1 - box.y0)) / W
-	audible := loudest > 0.01 * 0.01
-
-	if audible && abs(e.size - e.heard_size) > 0.09 {
-		e.heard_size = e.size
-		fire(e, .Tone, e.figure.root * 2 * max(1, math.round(e.size * 10)))
-	}
-	if audible && math.floor(e.turn / 7.5) != math.floor(e.last_turn / 7.5) {
-		fire(e, .Click, abs(e.turn))
-	}
-	e.last_turn = e.turn
-	turns := int(e.rotor[1] / math.TAU)
-	if audible && turns != e.turns {
-		fire(e, .Tick, abs(e.spin[1]))
-	}
-	e.turns = turns
-	e.quiet -= 1
-	if audible && e.same < 0.62 && e.quiet <= 0 {
-		e.quiet = 6
-		fire(e, .Jolt, e.same)
-		e.spin += INERTIA.zyx * (1 - e.same) * 10
-	}
-	e.history[e.looks % HISTORY] = {e.peak, e.fired}
+	wide := percentile(xs, 0.99) - percentile(xs, 0.01)
+	tall := percentile(ys, 0.99) - percentile(ys, 0.01)
+	e.size += (math.sqrt(wide * tall) / W - e.size) * 0.3
+	e.history[e.looks % HISTORY] = {e.peak, e.hit}
 	e.looks += 1
-	e.fired, e.peak = {}, {}
+	e.hit, e.peak = false, {}
 }
 
 fill :: proc(e: ^Engine, out: [][2]f32) {

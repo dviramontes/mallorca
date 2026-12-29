@@ -15,8 +15,7 @@ import ma "vendor:miniaudio"
 
 USAGE :: `rotor: played live by Mallorca. The object is the last beat of the sound.
 
-    odin build sketches/rotor -o:speed -out:bin/rotor && bin/rotor
-    just run figure.orca --osc-port=57130      then press Space
+    just sketch rotor      then press Space in Mallorca
 
 Messages, with every value from 0 to z (35):
 
@@ -24,24 +23,40 @@ Messages, with every value from 0 to z (35):
                            harmonics (0 is off). b turns against the others, so a=1 b=2
                            draws 1 + 2 = 3 points. shape is one of hold, swell, waist,
                            beads, gate, decay and silence.
-    =h1 force              a hit: a kick drum that also spins the rotors
+    =d4 step density chaos burst
+                           rolls the dice for one of 16 steps. chaos 0 repeats the bar, and
+                           more mutates it. burst splits hits into ratchets and starts rolls.
+    =w3 heat fold space    bends the figure's sines, folds them, adds a room
+    =x2 slice length       loops the last moment. slice counts 64ths of a beat, length
+                           counts Orca frames.
+    =v7 slice length pitch speed grain scatter level
+                           a cloud of grains from the sample. slice is a 16th of it. For
+                           pitch and speed, c is as recorded. speed 0 is frozen.
+    =m2 voice duck         how loud the voice is, from the dice and from =v7, and how far
+                           everything else dips under it. Starts at oi. voice 0 is silent.
+    =h1 force              a kick that also spins the rotors
     =c3 turn zoom ink      the camera. turn i (18) faces the figure, 0 and z see its sides
 
 Drag to turn the figure, Escape quits. A figure fades after 8 beats without a new =r.
 Set --bpm to match Mallorca, because OSC does not carry the tempo.
 
 Options:
-    --port=57130 --bpm=120 --points=1000000 --device=NAME`
+    --port=57130 --bpm=120 --points=1000000 --device=NAME
+    --sample=samples/149090__creativeheroes__control-vocoder.wav --from=0 --to=1.25`
 
 Options :: struct {
 	port:   int,
 	bpm:    f64,
 	points: int,
 	device: string,
+	sample: string,
+	span:   [2]f64,
 }
 
+SAMPLE :: "samples/149090__creativeheroes__control-vocoder.wav"
+
 parse_options :: proc(args: []string) -> (o: Options, ok: bool) {
-	o = {57130, 120, 1_000_000, ""}
+	o = {57130, 120, 1_000_000, "", SAMPLE, {0, 1.25}}
 	for arg in args {
 		name, _, value := strings.partition(arg, "=")
 		good: bool
@@ -55,6 +70,14 @@ parse_options :: proc(args: []string) -> (o: Options, ok: bool) {
 		case "--points":
 			o.points, good = strconv.parse_int(value)
 			good &&= o.points > 0 && o.points <= 100_000_000
+		case "--sample":
+			o.sample, good = value, value != ""
+		case "--from":
+			o.span[0], good = strconv.parse_f64(value)
+			good &&= o.span[0] >= 0
+		case "--to":
+			o.span[1], good = strconv.parse_f64(value)
+			good &&= o.span[1] > 0
 		case "--device":
 			o.device, good = value, value != ""
 		}
@@ -153,6 +176,11 @@ main :: proc() {
 	load_shape_sources()
 	engine := new(Engine)
 	engine_init(engine, options.bpm, u64(time.now()._nsec))
+	engine.span = options.span
+	engine.sample, ok = load_sample(options.sample)
+	if !ok {
+		fmt.printfln("no voice, because %s cannot be read", options.sample)
+	}
 
 	socket, err := net.make_bound_udp_socket(net.IP4_Loopback, options.port)
 	if err != nil {
@@ -178,7 +206,7 @@ main :: proc() {
 	if !start_audio(sound, device, engine, options.device) {
 		os.exit(1)
 	}
-	fmt.printfln("listening for /r, /h and /c on port %d", options.port)
+	fmt.printfln("listening for /r /d /w /x /v /h and /c on port %d", options.port)
 
 	last, slow := time.tick_now(), 0.01
 	pointer, _ := glfw.GetCursorPos(window)

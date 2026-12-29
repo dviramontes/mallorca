@@ -61,7 +61,7 @@ test_osc_operator_reaches_socket :: proc(t: ^testing.T) {
 
 @(test)
 test_grain_cloud_messages :: proc(t: ^testing.T) {
-	// A copy of the original examples/grain.orca clouds, so editing the sketch is safe.
+	// A copy of the original sketches/grain/grain.orca clouds, so editing the sketch is safe.
 	source :=
 		".D4..4Cz.......\n" +
 		".*=g80h0jkcz4..\n" +

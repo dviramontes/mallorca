@@ -1,4 +1,4 @@
-// Lead for Mallorca with two modes, made to run over examples/bass.scd and drums.scd.
+// Lead for Mallorca with two modes, made to run over bass.scd and drums.scd.
 //
 // Put the cursor inside the outer parentheses and press Cmd+Return. All three sketches
 // can run at once. Cmd+. stops everything; evaluate them again after.

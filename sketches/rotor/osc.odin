@@ -6,9 +6,10 @@ import "core:sync"
 import "core:time"
 
 Message :: struct {
-	path:   u8,
-	count:  int,
-	values: [8]i32,
+	path:    u8,
+	count:   int,
+	values:  [8]i32,
+	arrived: time.Tick,
 }
 
 Inbox :: struct {
@@ -68,6 +69,14 @@ parse_osc :: proc(data: []u8) -> (message: Message, ok: bool) {
 	switch message.path {
 	case 'r':
 		ok = message.count == 5
+	case 'd':
+		ok = message.count == 4
+	case 'w':
+		ok = message.count == 3
+	case 'x', 'm':
+		ok = message.count == 2
+	case 'v':
+		ok = message.count == 7
 	case 'h':
 		ok = message.count == 1
 	case 'c':
@@ -92,6 +101,7 @@ listen :: proc(listener: ^Listener) {
 		}
 		message, ok := parse_osc(data[:size])
 		if ok {
+			message.arrived = time.tick_now()
 			inbox_push(listener.inbox, message)
 		} else if warnings < 20 {
 			warnings += 1

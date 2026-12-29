@@ -58,8 +58,8 @@ test_figure_sounds_then_fades :: proc(t: ^testing.T) {
 	e := new(Engine)
 	defer free(e)
 	engine_init(e, 120, 1)
-	inbox_push(&e.inbox, {'r', 5, {12, 1, 2, 4, 0, 0, 0, 0}})
-	inbox_push(&e.inbox, {'h', 1, {35, 0, 0, 0, 0, 0, 0, 0}})
+	inbox_push(&e.inbox, {'r', 5, {12, 1, 2, 4, 0, 0, 0, 0}, {}})
+	inbox_push(&e.inbox, {'h', 1, {35, 0, 0, 0, 0, 0, 0, 0}, {}})
 	loudest, last: f32
 	out: [CHUNK][2]f32
 	for _ in 0 ..< 600 {
@@ -71,7 +71,7 @@ test_figure_sounds_then_fades :: proc(t: ^testing.T) {
 		}
 		loudest = max(loudest, last)
 	}
-	testing.expect(t, loudest > 0.2 && loudest <= 0.6)
-	testing.expect_value(t, last, 0)
+	testing.expect(t, loudest > 0.2 && loudest <= 0.9)
+	testing.expect(t, last < 0.001)
 	testing.expect_value(t, latest(e).count, 600 * CHUNK)
 }

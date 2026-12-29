@@ -1,7 +1,7 @@
 // Granular voice for Mallorca's `=` operator.
 //
 // Put the cursor inside the outer parentheses and press Cmd+Return, then play
-// examples/grain.orca in Mallorca. Cmd+. stops everything; evaluate again after.
+// grain.orca in Mallorca. Cmd+. stops everything; evaluate again after.
 //
 //   =g8 voice pos pos size density pitch level length
 //

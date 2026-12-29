@@ -54,6 +54,38 @@ app_exe := "bin/Mallorca.app/Contents/MacOS/mallorca"
 run file="" *flags="": build
     {{app_exe}} "{{file}}" {{flags}}
 
+# Play a sketch: just sketch NAME [GRID] [--flags]. Edits are kept in tmp/, not in the original.
+sketch name *args: build
+    #!/usr/bin/env bash
+    set -euo pipefail
+    name="{{name}}" dir="sketches/{{name}}" grid="{{name}}" flags=()
+    if [ ! -d "$dir" ]; then
+        echo "No sketch named $name. Choose from:"
+        ls -d sketches/*/ | xargs -n1 basename
+        exit 1
+    fi
+    if [ "$name" = rotor ]; then grid=stochastic; fi
+    for arg in {{args}}; do
+        case "$arg" in --*) flags+=("$arg") ;; *) grid="$arg" ;; esac
+    done
+    if [ ! -f "$dir/$grid.orca" ]; then
+        echo "No grid named $grid. Choose from:"
+        ls "$dir"/*.orca | xargs -n1 basename -s .orca
+        exit 1
+    fi
+    mkdir -p tmp
+    copy="tmp/$name-$grid.orca"
+    if [ ! -e "$copy" ]; then cp "$dir/$grid.orca" "$copy"; fi
+    if [ -f "$dir/main.odin" ]; then
+        odin build "$dir" -o:speed -out:"bin/$name"
+        "bin/$name" ${flags[@]+"${flags[@]}"} &
+        trap "kill $! 2>/dev/null || true" EXIT
+        {{app_exe}} "$copy" --osc-port=57130
+    else
+        open -a SuperCollider "$dir"/*.scd
+        {{app_exe}} "$copy" ${flags[@]+"${flags[@]}"}
+    fi
+
 create-room file="" room_name="": build
     {{app_exe}} "{{file}}" --create-room {{ if room_name != "" { "--room-name=" + room_name } else { "" } }}
 
