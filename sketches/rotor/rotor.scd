@@ -524,3 +524,5 @@ s.waitForBoot {
 	}.defer;
 };
 )
+
+// NetAddr.localAddr.sendMsg('/v', 0, 10, 12, 12, 20, 0, 35);

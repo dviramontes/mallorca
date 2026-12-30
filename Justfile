@@ -78,6 +78,9 @@ sketch name *args: build
     if [ ! -e "$copy" ]; then cp "$dir/$grid.orca" "$copy"; fi
     if [ -f "$dir/main.odin" ]; then
         odin build "$dir" -o:speed -out:"bin/$name"
+        if [ "$name" != rotor ] && compgen -G "$dir/*.scd" >/dev/null; then
+            open -a SuperCollider "$dir"/*.scd
+        fi
         "bin/$name" ${flags[@]+"${flags[@]}"} &
         trap "kill $! 2>/dev/null || true" EXIT
         {{app_exe}} "$copy" --osc-port=57130

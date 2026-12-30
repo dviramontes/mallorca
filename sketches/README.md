@@ -14,6 +14,7 @@ that file to start again from the original.
 
 | Sketch | Synth | Grids |
 | --- | --- | --- |
+| [`prism`](prism) | Odin shaders + SuperCollider | `prism` |
 | [`rotor`](rotor) | Odin, and a SuperCollider original | `stochastic` (default), `rotor` |
 | [`umbel`](umbel) | SuperCollider | `umbel` (default), `umbel-bells`, `umbel-cells` |
 | [`grain`](grain) | SuperCollider | `grain` |
@@ -63,3 +64,26 @@ the same messages, except `=m2`, and is easier to change while it plays.
 1. Open `sketches/rotor/rotor.scd` and evaluate the block with `Cmd+Return`.
 2. Run `just run tmp/rotor-stochastic.orca`, then press `Space`. If nothing plays, evaluate
    `NetAddr.langPort` and pass that number with `--osc-port`.
+
+## prism: light through a prism, 4x4 step sequencer
+
+[`prism`](prism) combines an Odin OpenGL shader scene, SuperCollider, and a
+sequential 4x4 step sequencer in Mallorca. A ceiling spotlight shines through a
+five-band floating prism panel onto a matte plaster corner.
+
+`just sketch prism` builds and launches the shader window, opens
+`sketches/prism/prism.scd` in SuperCollider, and opens `prism.orca` in Mallorca.
+Evaluate `prism.scd` with `Cmd+Return`, then press `Space` in Mallorca. Mallorca
+sends OSC to the shader window (port `57130`), which forwards Orca messages to
+SuperCollider (port `57120`, or `--sc-port=N`) while SuperCollider streams live
+audio levels back to the shader.
+
+| Message | Effect |
+| --- | --- |
+| `=s4` | One step of the 4x4 grid: `x`, `y`, prism `band` (`0`-`4`), and `note` (`0` = rest) |
+| `=l4` | Spotlight brightness, `aimX`, `aimY` (`i` = center), and room `space` |
+| `=c3` | Camera `yaw`, `pitch`, and `zoom` (`i` = reference framing) |
+
+Edit `sketches/prism/shaders/scene.frag` or `post.frag` while running to
+hot-reload shaders live. Drag to orbit, `Shift+Drag` to aim the spotlight,
+`1`-`5` to pulse bands directly, `H` for the 4x4 step HUD, and `R` to reset.
