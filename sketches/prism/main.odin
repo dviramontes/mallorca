@@ -28,7 +28,8 @@ Messages (0 to z):
     =l4 lamp aimX aimY space
                            main light brightness, 180-deg side sweep, height, bloom/reverb
     =d1 dim                main light master dimmer (0=off, z=full)
-    =c3 yaw pitch zoom     180-deg camera orbit (i=center; pitch 0=underneath looking up)
+    =c4 yaw pitch zoom erratic
+                           180-deg camera (i=center, pitch 0=underneath, erratic 0=smooth..z=chaotic)
 
 Controls:
     Drag         orbit camera (180 deg left/right and all the way underneath)
@@ -53,7 +54,7 @@ Options :: struct {
 	aim:     [2]f32,
 	cam:     [3]f32,
 	has_cam: bool,
-	rot:     [4]f32,
+	rot:     [NUM_PRISMS]f32,
 }
 
 parse_options :: proc(args: []string) -> (o: Options, ok: bool) {
@@ -87,19 +88,21 @@ parse_options :: proc(args: []string) -> (o: Options, ok: bool) {
 			o.cam, o.has_cam, good = {yaw, pitch, zoom}, true, ok1 && ok2 && ok3
 		case "--rot":
 			parts := strings.split(value, ",", context.temp_allocator)
-			good = len(parts) == 2 || len(parts) == 4
+			good = len(parts) >= 1 && len(parts) <= NUM_PRISMS
 			if good {
+				vals: [NUM_PRISMS]f32
 				for part, i in parts {
 					r, pok := strconv.parse_f32(part)
 					if !pok {
 						good = false
 						break
 					}
-					o.rot[i] = r
+					vals[i] = r
 				}
-				if len(parts) == 2 {
-					o.rot[2] = o.rot[0] * 0.7
-					o.rot[3] = o.rot[1] * 0.7
+				if good {
+					for i in 0 ..< NUM_PRISMS {
+						o.rot[i] = vals[i % len(parts)]
+					}
 				}
 			}
 		}
@@ -209,12 +212,31 @@ apply_message :: proc(s: ^State, msg: Message) {
 	case 'c':
 		s.cam_goal.x = clamp((f32(msg.ints[0]) - 18.0) / 17.0, -1.0, 1.0) * 1.50
 		s.cam_goal.y = clamp((f32(msg.ints[1]) - 18.0) / 17.0, -1.0, 1.0) * 1.12
-		s.cam_goal.z = 0.55 + (f32(msg.ints[2]) / 35.0) * 1.15
+		z_in := f32(msg.ints[2])
+		if z_in <= 18.0 {
+			s.cam_goal.z = 0.10 + (z_in / 18.0) * 0.90
+		} else {
+			t := (z_in - 18.0) / 17.0
+			s.cam_goal.z = 1.0 + t * t * 4.5
+		}
+		if msg.count >= 4 {
+			s.cam_erratic_goal = f32(msg.ints[3]) / 35.0
+		}
 	case 'a':
 		for i in 0 ..< min(msg.count, 4) {
 			s.audio_goal[i] = clamp(msg.floats[i], 0.0, 2.0)
 		}
 	}
+}
+
+hash_f32 :: proc(n: u32) -> f32 {
+	x := n
+	x = (x ~ 61) ~ (x >> 16)
+	x += x << 3
+	x ~= x >> 4
+	x *= 0x27d4eb2d
+	x ~= x >> 15
+	return f32(x & 0x00ffffff) / f32(0x01000000) * 2.0 - 1.0
 }
 
 state_update :: proc(s: ^State, dt: f32) {
@@ -224,6 +246,7 @@ state_update :: proc(s: ^State, dt: f32) {
 	smooth_damp(&s.lamp, &s.lamp_vel, s.lamp_goal, 0.32, dt)
 	smooth_damp(&s.dim, &s.dim_vel, s.dim_goal, 0.38, dt)
 	smooth_damp(&s.space, &s.space_vel, s.space_goal, 0.45, dt)
+	smooth_damp(&s.cam_erratic, &s.cam_erratic_vel, s.cam_erratic_goal, 0.35, dt)
 
 	aim_target := [2]f32 {
 		clamp(s.aim_goal.x + s.aim_drag.x, -1.0, 1.0),
@@ -232,25 +255,55 @@ state_update :: proc(s: ^State, dt: f32) {
 	smooth_damp(&s.aim.x, &s.aim_vel.x, aim_target.x, 0.55, dt)
 	smooth_damp(&s.aim.y, &s.aim_vel.y, aim_target.y, 0.55, dt)
 
-	cam_auto := [2]f32{}
+	periods := [NUM_PRISMS]f32{14, 18, 22, 26, 31, 36, 42, 48, 56}
+	cam_auto := [3]f32{}
 	if s.auto_motion {
 		s.motion_time += dt
-		s.prism_rot[0] = ease_in_out_quad(math.mod(s.motion_time / 20.0, 1.0)) * math.TAU
-		s.prism_rot[1] = -ease_in_out_quad(math.mod(s.motion_time / 26.0, 1.0)) * math.TAU
-		s.prism_rot[2] = ease_in_out_quad(math.mod(s.motion_time / 34.0, 1.0)) * math.TAU
-		s.prism_rot[3] = -ease_in_out_quad(math.mod(s.motion_time / 44.0, 1.0)) * math.TAU
+		for i in 0 ..< NUM_PRISMS {
+			dir := f32(1.0) if i % 2 == 0 else f32(-1.0)
+			phase := math.mod_f32(s.motion_time / periods[i], 1.0)
+			s.prism_rot[i] = dir * ease_in_out_quad(phase) * math.TAU
+		}
 		cam_auto.x = -ease_ping_pong(s.motion_time / 40.0 + 0.25) * 1.15
 		cam_auto.y = ease_ping_pong(s.motion_time / 54.0 + 0.25) * 0.26
+	}
+
+	err := clamp(s.cam_erratic, 0.0, 1.0)
+	if err > 0.004 {
+		s.erratic_timer -= dt
+		if s.erratic_timer <= 0.0 {
+			s.erratic_step += 1
+			base_iv := 0.85 - err * 0.72
+			jitter := 0.5 + 0.5 * abs(hash_f32(s.erratic_step * 97 + 13))
+			s.erratic_timer = max(base_iv * jitter, 0.08)
+			amp := err * err
+			s.erratic_jump = {
+				hash_f32(s.erratic_step * 31 + 1) * amp * 1.25,
+				hash_f32(s.erratic_step * 53 + 7) * amp * 0.90,
+				hash_f32(s.erratic_step * 71 + 19) * amp * 1.10,
+			}
+		}
+		t := s.time
+		wander := [3]f32 {
+			(math.sin(t * 2.3) * 0.5 + math.sin(t * 5.7) * 0.35 + math.cos(t * 9.1) * 0.15) * err * 0.45,
+			(math.cos(t * 1.9) * 0.5 + math.sin(t * 4.9) * 0.35 + math.sin(t * 8.3) * 0.15) * err * 0.35,
+			(math.sin(t * 1.7) * 0.6 + math.cos(t * 4.3) * 0.4) * err * 0.40,
+		}
+		cam_auto += s.erratic_jump + wander
+	} else {
+		s.erratic_jump = {}
 	}
 
 	cam_target := [3]f32 {
 		s.cam_goal.x + s.cam_drag.x + cam_auto.x,
 		s.cam_goal.y + s.cam_drag.y + cam_auto.y,
-		max(s.cam_goal.z + s.cam_drag.z, 0.45),
+		clamp(s.cam_goal.z + s.cam_drag.z + cam_auto.z, 0.08, 6.00),
 	}
-	smooth_damp(&s.cam.x, &s.cam_vel.x, cam_target.x, 0.85, dt)
-	smooth_damp(&s.cam.y, &s.cam_vel.y, cam_target.y, 0.85, dt)
-	smooth_damp(&s.cam.z, &s.cam_vel.z, cam_target.z, 0.55, dt)
+	cam_smooth := 0.85 * (1.0 - err * 0.88) + 0.05
+	zoom_smooth := 0.55 * (1.0 - err * 0.82) + 0.05
+	smooth_damp(&s.cam.x, &s.cam_vel.x, cam_target.x, cam_smooth, dt)
+	smooth_damp(&s.cam.y, &s.cam_vel.y, cam_target.y, cam_smooth, dt)
+	smooth_damp(&s.cam.z, &s.cam_vel.z, cam_target.z, zoom_smooth, dt)
 
 	for i in 0 ..< 4 {
 		s.audio[i] += (s.audio_goal[i] - s.audio[i]) * audio_ease
@@ -281,7 +334,9 @@ scroll_callback :: proc "c" (window: glfw.WindowHandle, xoff, yoff: f64) {
 	context = runtime.default_context()
 	s := (^State)(glfw.GetWindowUserPointer(window))
 	if s != nil {
-		s.cam_drag.z = clamp(s.cam_drag.z + f32(yoff) * 0.04, -0.45, 0.75)
+		cur := max(s.cam_goal.z + s.cam_drag.z, 0.08)
+		step := f32(yoff) * (0.04 + cur * 0.09)
+		s.cam_drag.z = clamp(s.cam_drag.z + step, -0.92, 5.00)
 	}
 }
 

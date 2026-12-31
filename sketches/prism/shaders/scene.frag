@@ -6,7 +6,7 @@ uniform float u_lamp;
 uniform vec2 u_aim;
 uniform float u_space;
 uniform vec3 u_cam;
-uniform float u_prism_rot[4];
+uniform float u_prism_rot[9];
 uniform float u_band[5];
 uniform float u_ripple[5];
 uniform float u_top_band[7];
@@ -16,15 +16,15 @@ uniform vec4 u_audio;
 in vec2 uv;
 out vec4 o_color;
 
-const int NUM_PRISMS = 4;
+const int NUM_PRISMS = 9;
 const float PRISM_X = 0.06;
-const float PRISM_Z = 0.64;
+const float PRISM_Z = 0.86;
 
-const float P_YM[4]  = float[4]( 0.88,  0.57,  0.25, -0.08);
-const float P_HH[4]  = float[4](0.013, 0.015, 0.017, 0.019);
-const float P_HW[4]  = float[4]( 0.22,  0.32,  0.42,  0.53);
-const float P_HD[4]  = float[4]( 0.13,  0.16,  0.19,  0.21);
-const float P_RIM[4] = float[4](0.012, 0.014, 0.016, 0.018);
+const float P_YM[9]  = float[9]( 1.22,  1.00,  0.78,  0.56,  0.34,  0.12, -0.10, -0.32, -0.54);
+const float P_HH[9]  = float[9](0.010, 0.011, 0.012, 0.013, 0.014, 0.015, 0.016, 0.017, 0.018);
+const float P_HW[9]  = float[9]( 0.14,  0.20,  0.26,  0.33,  0.40,  0.48,  0.56,  0.64,  0.72);
+const float P_HD[9]  = float[9]( 0.09,  0.11,  0.13,  0.15,  0.17,  0.19,  0.22,  0.24,  0.27);
+const float P_RIM[9] = float[9](0.009, 0.010, 0.011, 0.012, 0.013, 0.014, 0.015, 0.016, 0.017);
 
 mat2 rot2(float a) {
     float c = cos(a), s = sin(a);
@@ -92,12 +92,12 @@ void band_edges(out float e[6]) {
 }
 
 float caustic_filaments(float u, float v, float count, float shift) {
-    float f1 = sin(u * count * 6.28318 + sin(v * 7.0 + shift) * 0.45);
+    float f1 = sin(u * count * 6.28318 + sin(v * 6.5 + shift) * 0.65);
     float f2 = sin(u * count * 12.56636 - v * 4.5 + shift * 1.3);
-    float ridge = pow(max(0.0, 0.5 + 0.5 * f1), 4.0) * 0.65 + pow(max(0.0, 0.5 + 0.5 * f2), 6.0) * 0.55;
+    float ridge = pow(max(0.0, 0.5 + 0.5 * f1), 4.0) * 0.75 + pow(max(0.0, 0.5 + 0.5 * f2), 6.0) * 0.65;
     float cell = fract(u * count);
-    float edge_seam = exp(-pow(min(cell, 1.0 - cell) * 18.0, 2.0));
-    return ridge * 0.48 + edge_seam * 0.72;
+    float edge_seam = exp(-pow(min(cell, 1.0 - cell) * 16.0, 2.0));
+    return ridge * 0.55 + edge_seam * 0.80;
 }
 
 vec3 sample_lower_raw(float u, float v, float blur, out float ripple_mod) {
@@ -115,7 +115,7 @@ vec3 sample_lower_raw(float u, float v, float blur, out float ripple_mod) {
         float mask = clamp(left_edge * right_edge, 0.0, 1.0);
         float energy = u_band[i];
         float phase = u_ripple[i];
-        float wave = sin(v * 26.0 - phase * 14.0 + float(i) * 1.1) * exp(-v * 1.3) * energy;
+        float wave = sin(v * 26.0 - phase * 14.0 + float(i) * 1.1) * exp(-v * 1.2) * energy;
         float gain = 1.0 + energy * 1.25 + u_audio.x * 0.26 + wave * 0.24;
         col += band_tint(i) * mask * gain;
         total_w += mask;
@@ -145,7 +145,7 @@ vec3 sample_upper_raw(float u, float v, float blur, out float ripple_mod) {
         float mask = clamp(left_edge * right_edge, 0.0, 1.0);
         float energy = u_top_band[i];
         float phase = u_top_ripple[i];
-        float wave = sin(v * 20.0 - phase * 9.0 + float(i) * 0.9) * exp(-v * 1.0) * energy;
+        float wave = sin(v * 20.0 - phase * 9.0 + float(i) * 0.9) * exp(-v * 0.95) * energy;
         float gain = 0.95 + energy * 1.45 + u_audio.w * 0.32 + wave * 0.26;
         col += top_band_tint(i) * mask * gain;
         total_w += mask;
@@ -161,38 +161,45 @@ vec3 sample_upper_raw(float u, float v, float blur, out float ripple_mod) {
     return col;
 }
 
-vec3 sample_prism_spectrum(int idx, float u, float v, float blur, float disp, out float ripple_mod) {
-    bool is_seven = (idx == 0 || idx == 2);
-    float r_mod, g_mod, b_mod;
-    vec3 cr, cg, cb;
-    if (is_seven) {
-        cr = sample_upper_raw(u - disp, v, blur, r_mod);
-        cg = sample_upper_raw(u, v, blur, g_mod);
-        cb = sample_upper_raw(u + disp, v, blur, b_mod);
-    } else {
-        cr = sample_lower_raw(u - disp, v, blur, r_mod);
-        cg = sample_lower_raw(u, v, blur, g_mod);
-        cb = sample_lower_raw(u + disp, v, blur, b_mod);
+vec3 sample_raw_by_idx(int idx, float u, float v, float blur, out float ripple_mod) {
+    if (idx % 2 == 0) {
+        return sample_upper_raw(u, v, blur, ripple_mod);
     }
-    ripple_mod = g_mod;
-    vec3 col = vec3(cr.r, cg.g, cb.b);
+    return sample_lower_raw(u, v, blur, ripple_mod);
+}
+
+vec3 sample_prism_spectrum(int idx, float u, float v, float blur, float disp, out float ripple_mod) {
+    float r_mod;
+    vec3 c0 = sample_raw_by_idx(idx, u - disp * 1.00, v, blur, r_mod);
+    vec3 c1 = sample_raw_by_idx(idx, u - disp * 0.45, v, blur, r_mod);
+    vec3 c2 = sample_raw_by_idx(idx, u,               v, blur, ripple_mod);
+    vec3 c3 = sample_raw_by_idx(idx, u + disp * 0.45, v, blur, r_mod);
+    vec3 c4 = sample_raw_by_idx(idx, u + disp * 1.00, v, blur, r_mod);
+
+    vec3 col = vec3(
+        c0.r * 0.62 + c1.r * 0.38,
+        c1.g * 0.25 + c2.g * 0.50 + c3.g * 0.25,
+        c3.b * 0.38 + c4.b * 0.62
+    );
+
+    bool is_seven = (idx % 2 == 0);
     float count = is_seven ? 7.0 : 5.0;
-    float shift = (is_seven ? -0.55 : 0.65) * u_time + u_aim.x * 2.4 + float(idx) * 0.8;
+    float shift = (is_seven ? -0.55 : 0.65) * u_time + u_aim.x * 2.4 + float(idx) * 0.7;
     float fil = caustic_filaments(u, v, count, shift);
-    col *= 0.85 + fil * (0.48 + 0.36 * u_space + 0.28 * u_audio.w);
+    col *= 0.84 + fil * (0.54 + 0.40 * u_space + 0.30 * u_audio.w);
     return col;
 }
 
 void light_rig(out vec3 bulb_pos, out vec3 lamp_dir) {
-    vec3 prism_center = vec3(PRISM_X, 0.40, PRISM_Z);
+    vec3 prism_center = vec3(PRISM_X, 0.34, PRISM_Z);
     float side_ang = clamp(u_aim.x, -1.0, 1.0) * 1.42;
     float vert_shift = clamp(u_aim.y, -1.0, 1.0);
-    float arc_r = 1.18;
+    float arc_r = 1.44;
     float x = prism_center.x + sin(side_ang) * arc_r;
     float base_y = prism_center.y + cos(side_ang) * arc_r;
-    float y = mix(base_y, prism_center.y - 1.08, clamp(-vert_shift, 0.0, 1.0));
-    y += max(vert_shift, 0.0) * 0.24;
-    float z = PRISM_Z + 0.14 + abs(sin(side_ang)) * 0.12 + vert_shift * 0.08;
+    float y = mix(base_y, prism_center.y - 1.42, clamp(-vert_shift, 0.0, 1.0));
+    y += max(vert_shift, 0.0) * 0.26;
+    float z = PRISM_Z + 0.10 + abs(sin(side_ang)) * 0.12 + vert_shift * 0.06;
     bulb_pos = vec3(x, y, max(z, 0.24));
     lamp_dir = normalize(prism_center - bulb_pos);
 }
@@ -209,7 +216,7 @@ float sd_prism_frame(vec3 p, int idx) {
     float hh = P_HH[idx];
     float hd = P_HD[idx];
     float rim = P_RIM[idx];
-    float outer = sd_box(q, vec3(hw, hh, hd)) - 0.0016;
+    float outer = sd_box(q, vec3(hw, hh, hd)) - 0.0014;
     float cutout = sd_box(q, vec3(hw - rim, hh + 0.02, hd - rim));
     return max(outer, -cutout);
 }
@@ -217,6 +224,8 @@ float sd_prism_frame(vec3 p, int idx) {
 vec2 map_prism_frames(vec3 p) {
     vec2 best = vec2(1e5, 0.0);
     for (int i = 0; i < NUM_PRISMS; i++) {
+        float dy = abs(p.y - P_YM[i]) - P_HH[i] - 0.002;
+        if (dy >= best.x) continue;
         float d = sd_prism_frame(p, i);
         if (d < best.x) {
             best = vec2(d, float(i));
@@ -241,14 +250,14 @@ void eval_panel_filter(
     int idx,
     out float outer_shadow,
     out float glass_hit,
-    out float edge_refract,
+    out float caustic_focus,
     out float u,
     out float v,
     out float blur
 ) {
     outer_shadow = 0.0;
     glass_hit = 0.0;
-    edge_refract = 0.0;
+    caustic_focus = 0.0;
     u = 0.0;
     v = 0.0;
     blur = 0.01;
@@ -272,32 +281,39 @@ void eval_panel_filter(
     float hw = P_HW[idx];
     float hd = P_HD[idx];
     float rim = P_RIM[idx];
-    float pen = clamp((0.009 + u_space * 0.014) * (tm / max(1.0 - tm, 0.14)), 0.004, 0.12);
-
     float ghw = hw - rim;
     float ghd = hd - rim;
 
-    float pad = 0.030 + pen * 0.70;
-    float in_shadow_x = 1.0 - smoothstep(hw - pen * 0.45, hw + pad, abs(local.x));
-    float in_shadow_z = 1.0 - smoothstep(hd - pen * 0.45, hd + pad, abs(local.y));
+    float drop = abs(ym - p.y);
+    vec2 nl = local / vec2(ghw, ghd);
+    float r2 = dot(nl, nl);
+    float lens_k = (0.13 + 0.11 * u_space) * smoothstep(0.0, 2.2, drop);
+    vec2 bent = local * (1.0 - lens_k * (clamp(r2, 0.0, 2.5) - 0.50));
+
+    float pen = clamp((0.008 + u_space * 0.013) * (tm / max(1.0 - tm, 0.16)), 0.004, 0.11);
+
+    float pad = 0.026 + pen * 0.65;
+    float in_shadow_x = 1.0 - smoothstep(hw - pen * 0.45, hw + pad, abs(bent.x));
+    float in_shadow_z = 1.0 - smoothstep(hd - pen * 0.45, hd + pad, abs(bent.y));
     outer_shadow = clamp(in_shadow_x * in_shadow_z, 0.0, 1.0);
 
-    float in_glass_x = 1.0 - smoothstep(ghw - pen, ghw + pen, abs(local.x));
-    float in_glass_z = 1.0 - smoothstep(ghd - pen, ghd + pen, abs(local.y));
+    float in_glass_x = 1.0 - smoothstep(ghw - pen, ghw + pen, abs(bent.x));
+    float in_glass_z = 1.0 - smoothstep(ghd - pen, ghd + pen, abs(bent.y));
     glass_hit = clamp(in_glass_x * in_glass_z, 0.0, 1.0);
 
-    float edge_x = exp(-pow((abs(local.x) - ghw) / max(pen * 1.4, 0.012), 2.0)) * in_glass_z;
-    float edge_z = exp(-pow((abs(local.y) - ghd) / max(pen * 1.4, 0.012), 2.0)) * in_glass_x;
-    edge_refract = clamp(edge_x + edge_z * 0.7, 0.0, 1.0);
+    float edge_x = exp(-pow((abs(bent.x) - ghw) / max(pen * 1.5, 0.014), 2.0)) * in_glass_z;
+    float edge_z = exp(-pow((abs(bent.y) - ghd) / max(pen * 1.5, 0.014), 2.0)) * in_glass_x;
+    float bow_ring = exp(-pow((r2 - 0.84) * 3.2, 2.0)) * glass_hit * smoothstep(0.15, 1.6, drop);
+    caustic_focus = clamp(edge_x + edge_z * 0.75 + bow_ring * 0.85, 0.0, 1.6);
 
-    u = clamp((local.x + ghw) / (2.0 * ghw), 0.0, 1.0);
-    v = clamp((local.y + ghd) / (2.0 * ghd), 0.0, 1.0);
-    blur = clamp(pen / (2.0 * ghw) * 1.15 + 0.004, 0.004, 0.12);
+    u = clamp((bent.x + ghw) / (2.0 * ghw), 0.0, 1.0);
+    v = clamp((bent.y + ghd) / (2.0 * ghd), 0.0, 1.0);
+    blur = clamp(pen / (2.0 * ghw) * 1.10 + 0.004, 0.004, 0.11);
 }
 
 vec3 shade_back_wall(vec3 p, vec3 bulb_pos, vec3 lamp_dir, float lamp_gain) {
     vec3 n = vec3(0.0, 0.0, 1.0);
-    vec3 pn = plaster_normal(p.xy, n, vec3(1.0, 0.0, 0.0), vec3(0.0, 1.0, 0.0), 0.11);
+    vec3 pn = plaster_normal(p.xy, n, vec3(1.0, 0.0, 0.0), vec3(0.0, 1.0, 0.0), 0.10);
     float grain = plaster(p.xy * 1.5);
     vec3 base_albedo = vec3(0.42, 0.44, 0.47) * (1.0 + grain * 0.08);
 
@@ -307,64 +323,74 @@ vec3 shade_back_wall(vec3 p, vec3 bulb_pos, vec3 lamp_dir, float lamp_gain) {
     float ndl = max(dot(pn, ldir), 0.0);
 
     float spot_cos = dot(-ldir, lamp_dir);
-    float spot_wide = pow(clamp((spot_cos - 0.30) / 0.70, 0.0, 1.0), 2.1);
-    float spot_core = pow(clamp((spot_cos - 0.62) / 0.38, 0.0, 1.0), 1.8);
-    float atten = 1.0 / (0.42 + dist * dist * 0.92);
-    float direct_spot = (0.38 * spot_wide + 1.48 * spot_core) * atten;
+    float spot_wide = pow(clamp((spot_cos + 0.18) / 1.18, 0.0, 1.0), 1.5);
+    float spot_core = pow(clamp((spot_cos - 0.42) / 0.58, 0.0, 1.0), 1.6);
+    float atten_wall = 1.0 / (0.55 + dist * dist * 0.42);
+    float atten_beam = 1.0 / (0.50 + dist * 0.22 + dist * dist * 0.032);
+    float wall_spot = (0.36 * spot_wide + 1.38 * spot_core) * atten_wall;
+    float beam_spot = (0.58 * spot_wide + 1.25 * spot_core) * atten_beam;
 
-    float sh[4];
-    float gl[4];
-    float er[4];
-    float uu[4];
-    float vv[4];
-    float bl[4];
-    float bh[4];
-    vec3 sp[4];
+    float sh[9];
+    float gl[9];
+    float cf[9];
+    float bh[9];
+    vec3 sp[9];
 
     float total_occ = 0.0;
     for (int i = 0; i < NUM_PRISMS; i++) {
-        eval_panel_filter(p, bulb_pos, i, sh[i], gl[i], er[i], uu[i], vv[i], bl[i]);
+        float uu, vv, bl;
+        eval_panel_filter(p, bulb_pos, i, sh[i], gl[i], cf[i], uu, vv, bl);
         float sgn = sign(bulb_pos.y - P_YM[i]);
         bh[i] = smoothstep(0.015, -0.015, (p.y - P_YM[i]) * sgn);
         total_occ = max(total_occ, max(sh[i], gl[i]) * bh[i]);
-        float drop = abs(P_YM[i] - p.y);
-        float disp = clamp(0.012 + drop * (0.018 + u_space * 0.020), 0.010, 0.060);
-        float rip = 0.0;
-        sp[i] = sample_prism_spectrum(i, uu[i], vv[i], bl[i], disp, rip);
+        if (gl[i] * bh[i] > 0.002) {
+            float drop = abs(P_YM[i] - p.y);
+            float disp = clamp(0.022 + drop * (0.034 + u_space * 0.032), 0.018, 0.155);
+            float rip = 0.0;
+            sp[i] = sample_prism_spectrum(i, uu, vv, bl, disp, rip);
+        } else {
+            sp[i] = vec3(0.0);
+        }
     }
 
-    float wall_occlusion = 1.0 - 0.98 * total_occ;
+    float wall_occlusion = 1.0 - 0.96 * total_occ;
     vec3 warm_bulb = vec3(1.16, 1.08, 0.94);
-    vec3 col = base_albedo * warm_bulb * direct_spot * ndl * wall_occlusion * 0.96 * lamp_gain;
+    vec3 col = base_albedo * warm_bulb * wall_spot * ndl * wall_occlusion * 0.92 * lamp_gain;
 
-    bool light_above = bulb_pos.y >= 0.40;
+    bool light_above = bulb_pos.y >= 0.34;
     vec3 beams = vec3(0.0);
     vec3 carry_tint = vec3(1.0);
     float transmit = 1.0;
 
     for (int step_i = 0; step_i < NUM_PRISMS; step_i++) {
         int i = light_above ? step_i : (NUM_PRISMS - 1 - step_i);
+        float hit = gl[i] * bh[i];
+        float focus = cf[i] * bh[i];
+        if (hit <= 0.002 && focus <= 0.002) {
+            transmit *= 1.0 - 0.14 * max(sh[i] - gl[i], 0.0) * bh[i];
+            continue;
+        }
         float drop = abs(P_YM[i] - p.y);
-        float fade = exp(-drop * (0.56 - u_space * 0.14));
-        float caustic = 1.0 + 0.58 * exp(-drop * 4.2);
+        float fade = 1.0 / (1.0 + drop * (0.20 - u_space * 0.07));
+        float caustic = 1.0 + 0.58 * exp(-drop * 2.8) + focus * 0.55;
 
         float blocked_after = 1.0;
         for (int later_s = step_i + 1; later_s < NUM_PRISMS; later_s++) {
             int j = light_above ? later_s : (NUM_PRISMS - 1 - later_s);
-            blocked_after *= 1.0 - 0.80 * max(sh[j], gl[j]) * bh[j];
+            blocked_after *= 1.0 - 0.24 * max(sh[j], gl[j]) * bh[j];
         }
 
-        float hit = gl[i] * bh[i];
-        vec3 layer_col = sp[i] * carry_tint * hit * direct_spot * fade * caustic * blocked_after * (2.65 + float(i) * 0.28);
-        vec3 edge_tint = (i == 0 || i == 2) ? vec3(1.45, 0.90, 0.46) : vec3(0.76, 1.16, 1.52);
-        vec3 edge_glint = edge_tint * er[i] * bh[i] * exp(-drop * 2.2) * blocked_after * direct_spot * 1.25;
+        vec3 layer_col = sp[i] * carry_tint * hit * beam_spot * fade * caustic * blocked_after * (0.78 + float(i) * 0.06);
+        vec3 edge_tint = (i % 2 == 0) ? vec3(1.45, 0.92, 0.44) : vec3(0.70, 1.22, 1.58);
+        vec3 edge_glint = edge_tint * focus * fade * blocked_after * beam_spot * 0.42;
 
         beams += (layer_col + edge_glint) * transmit;
-        carry_tint = mix(carry_tint, carry_tint * (0.58 + 0.72 * sp[i]), hit * 0.36);
-        transmit *= 1.0 - 0.35 * max(sh[i] - gl[i], 0.0) * bh[i];
+        carry_tint = mix(carry_tint, carry_tint * (0.74 + 0.52 * sp[i]), hit * 0.18);
+        transmit *= 1.0 - 0.10 * max(sh[i] - gl[i], 0.0) * bh[i];
     }
 
-    col += base_albedo * beams * (0.78 + 0.48 * ndl) * lamp_gain;
+    beams = beams / (1.0 + beams * 0.24);
+    col += base_albedo * beams * (0.88 + 0.42 * ndl) * lamp_gain;
     return col;
 }
 
@@ -375,21 +401,21 @@ vec3 refracted_air_glow(vec3 ro, vec3 rd, vec3 rt, vec3 up, float max_t, vec3 bu
     vec3 offset = closest_bulb - bulb_pos;
     float d_bulb = length(offset);
 
-    float core = exp(-d_bulb * d_bulb * 155.0) * 4.4;
-    float inner = exp(-d_bulb * 6.2) * 1.45;
-    float halo = exp(-d_bulb * 2.5) * 0.36;
-    float outer = exp(-d_bulb * 1.15) * 0.11;
+    float core = exp(-d_bulb * d_bulb * 145.0) * 4.8;
+    float inner = exp(-d_bulb * 5.8) * 1.55;
+    float halo = exp(-d_bulb * 2.3) * 0.38;
+    float outer = exp(-d_bulb * 1.05) * 0.12;
 
     float ang = atan(dot(offset, up), dot(offset, rt));
-    float rays = pow(abs(cos(ang * 3.0 + u_time * 0.15)), 12.0) * 0.55
-               + pow(abs(sin(ang * 4.0 - u_time * 0.10)), 16.0) * 0.40;
-    float starburst = rays * exp(-d_bulb * 4.2) * smoothstep(0.01, 0.06, d_bulb);
+    float rays = pow(abs(cos(ang * 3.0 + u_time * 0.15)), 12.0) * 0.58
+               + pow(abs(sin(ang * 4.0 - u_time * 0.10)), 16.0) * 0.42;
+    float starburst = rays * exp(-d_bulb * 3.9) * smoothstep(0.01, 0.06, d_bulb);
 
-    bool from_above = bulb_pos.y >= 0.40;
+    bool from_above = bulb_pos.y >= 0.34;
     vec3 a = bulb_pos;
     vec3 b = from_above
         ? vec3(PRISM_X, P_YM[0] + 0.02, PRISM_Z)
-        : vec3(PRISM_X, P_YM[3] - 0.02, PRISM_Z);
+        : vec3(PRISM_X, P_YM[8] - 0.02, PRISM_Z);
     vec3 ab = b - a;
     float ab_len = max(length(ab), 0.05);
     vec3 ab_dir = ab / ab_len;
@@ -404,35 +430,34 @@ vec3 refracted_air_glow(vec3 ro, vec3 rd, vec3 rt, vec3 up, float max_t, vec3 bu
     float d_seg = length(p_ray - p_seg);
 
     float frac = s / ab_len;
-    float beam_r = mix(0.06, 0.44, frac);
-    float beam = exp(-pow(d_seg / beam_r, 2.0) * 1.9) * smoothstep(0.0, 0.12, frac) * (1.0 - smoothstep(0.84, 1.0, frac));
+    float beam_r = mix(0.06, 0.48, frac);
+    float beam = exp(-pow(d_seg / beam_r, 2.0) * 1.8) * smoothstep(0.0, 0.12, frac) * (1.0 - smoothstep(0.84, 1.0, frac));
     float side_mask = from_above
         ? smoothstep(P_YM[0] - 0.03, P_YM[0] + 0.10, p_ray.y)
-        : smoothstep(P_YM[3] + 0.03, P_YM[3] - 0.10, p_ray.y);
+        : smoothstep(P_YM[8] + 0.03, P_YM[8] - 0.10, p_ray.y);
 
     vec3 warm = vec3(1.16, 1.09, 0.94);
-    vec3 out_col = warm * ((core + inner + halo + outer + starburst) + beam * side_mask * (0.48 + u_space * 0.40));
+    vec3 out_col = warm * ((core + inner + halo + outer + starburst) + beam * side_mask * (0.48 + u_space * 0.42));
 
     if (rd.z < -1e-4) {
         float t_mid = clamp((PRISM_Z * 0.55 - ro.z) / rd.z, 0.0, max_t);
         vec3 air_p = ro + rd * t_mid;
         for (int i = 0; i < NUM_PRISMS; i++) {
             float ym = P_YM[i];
-            if ((bulb_pos.y - ym) * (air_p.y - ym) < 0.0 && abs(air_p.y - ym) < 1.5) {
+            if ((bulb_pos.y - ym) * (air_p.y - ym) < 0.0 && abs(air_p.y - ym) < 1.8) {
                 float dy = bulb_pos.y - air_p.y;
                 float tm = clamp((ym - air_p.y) / dy, 0.0, 0.99);
                 vec2 q = air_p.xz + tm * (bulb_pos.xz - air_p.xz);
                 vec2 loc = rot2(-u_prism_rot[i]) * (q - vec2(PRISM_X, PRISM_Z));
                 float ghw = P_HW[i] - P_RIM[i];
                 float u = (loc.x + ghw) / (2.0 * ghw);
+                if (u < -0.05 || u > 1.05 || abs(loc.y) > P_HD[i] + 0.07) continue;
                 float in_p = smoothstep(-0.04, 0.06, u) * (1.0 - smoothstep(0.94, 1.04, u)) *
                              (1.0 - smoothstep(P_HD[i] - 0.04, P_HD[i] + 0.06, abs(loc.y)));
                 float drop = abs(ym - air_p.y);
                 float r_tmp;
-                vec3 mist = (i == 0 || i == 2)
-                    ? sample_upper_raw(clamp(u, 0.0, 1.0), 0.5, 0.04, r_tmp)
-                    : sample_lower_raw(clamp(u, 0.0, 1.0), 0.5, 0.04, r_tmp);
-                out_col += mist * in_p * exp(-drop * 2.4) * (0.08 + u_space * 0.09);
+                vec3 mist = sample_raw_by_idx(i, clamp(u, 0.0, 1.0), 0.5, 0.04, r_tmp);
+                out_col += mist * in_p * exp(-drop * 2.1) * (0.045 + u_space * 0.060);
             }
         }
     }
@@ -476,10 +501,10 @@ vec3 shade_glass_pane(
 ) {
     float u = clamp(g_uv.x, 0.0, 1.0);
     float v = clamp(g_uv.y, 0.0, 1.0);
-    bool is_seven = (idx == 0 || idx == 2);
+    bool is_seven = (idx % 2 == 0);
 
     float ripple_mod = 0.0;
-    vec3 glass_col = sample_prism_spectrum(idx, u, v, 0.005, 0.011, ripple_mod);
+    vec3 glass_col = sample_prism_spectrum(idx, u, v, 0.005, 0.016, ripple_mod);
     float seam = 0.0;
 
     if (is_seven) {
@@ -499,14 +524,68 @@ vec3 shade_glass_pane(
     float backlit = pow(max(dot(rd, to_light), 0.0), 7.0);
     float fresnel = pow(1.0 - abs(rd.y), 2.6);
     float edge_v = exp(-min(v, 1.0 - v) * 26.0) * 0.58;
-    float internal_glint = pow(max(0.0, sin((u * 9.0 + v * 5.0 + u_aim.x * 1.8 + float(idx)) * 3.14159)), 8.0) * 0.38;
+    float internal_glint = pow(max(0.0, sin((u * 9.0 + v * 5.0 + u_aim.x * 1.8 + float(idx)) * 3.14159)), 8.0) * 0.42;
 
-    vec3 transmitted = bg_col * mix(vec3(0.12), glass_col, 0.88);
+    vec3 transmitted = bg_col * mix(vec3(0.14), glass_col, 0.86);
     vec3 lit_glass = glass_col * (1.12 + internal_glint + backlit * 1.95 + u_audio.w * 0.32) * lamp_gain;
     lit_glass += vec3(0.70, 0.78, 0.90) * seam * 0.42 * lamp_gain;
     lit_glass += vec3(0.76, 0.80, 0.86) * (fresnel * 0.36 + edge_v) * lamp_gain;
 
-    return mix(transmitted, lit_glass, 0.82);
+    return mix(transmitted, lit_glass, 0.78);
+}
+
+vec3 cinema_lens_flare(vec2 p, vec3 ro, vec3 fw, vec3 rt, vec3 up, float focal, vec3 bulb_pos, float lamp_gain) {
+    vec3 rel = bulb_pos - ro;
+    float depth = dot(rel, fw);
+    if (depth <= 0.05) return vec3(0.0);
+
+    vec2 lp = vec2(dot(rel, rt), dot(rel, up)) * (focal / depth);
+    float vis = smoothstep(1.35, 0.75, length(lp));
+    if (vis <= 0.001) return vec3(0.0);
+
+    vec2 d = p - lp;
+    float streak_y = exp(-abs(d.y) * 58.0);
+    float streak_x = exp(-abs(d.x) * 3.2);
+    float streak_wide = exp(-abs(d.y) * 20.0) * exp(-abs(d.x) * 1.45);
+    vec3 anamorphic = vec3(0.45, 0.76, 1.35) * (streak_y * streak_x * 0.95 + streak_wide * 0.24);
+
+    vec3 ghosts = vec3(0.0);
+    float pos_t[5] = float[5](-0.35, -0.78, -1.25, -1.75, 0.45);
+    float rads[5]  = float[5](0.045, 0.075, 0.115, 0.055, 0.032);
+    vec3 tints[5]  = vec3[5](
+        vec3(0.30, 0.75, 1.25),
+        vec3(1.10, 0.60, 0.32),
+        vec3(0.70, 0.35, 1.20),
+        vec3(0.35, 1.05, 0.85),
+        vec3(1.15, 0.88, 0.45)
+    );
+
+    vec2 axis = lp;
+    float axis_len = length(axis);
+    vec2 axis_dir = axis_len > 1e-4 ? (axis / axis_len) : vec2(0.0, 1.0);
+
+    for (int i = 0; i < 5; i++) {
+        vec2 gp = axis * pos_t[i];
+        float r = rads[i];
+        float dr = length(p - (gp + axis_dir * 0.006));
+        float dg = length(p - gp);
+        float db = length(p - (gp - axis_dir * 0.006));
+
+        float disc_r = smoothstep(r * 1.15, r * 0.25, dr) * 0.45 + exp(-pow((dr - r * 0.85) / (r * 0.22), 2.0)) * 0.55;
+        float disc_g = smoothstep(r * 1.15, r * 0.25, dg) * 0.45 + exp(-pow((dg - r * 0.85) / (r * 0.22), 2.0)) * 0.55;
+        float disc_b = smoothstep(r * 1.15, r * 0.25, db) * 0.45 + exp(-pow((db - r * 0.85) / (r * 0.22), 2.0)) * 0.55;
+
+        ghosts += vec3(disc_r, disc_g, disc_b) * tints[i] * 0.14;
+    }
+
+    float ring_r = length(p + axis * 0.30);
+    float ring_rad = 0.36 + 0.08 * axis_len;
+    float halo_r = exp(-pow((ring_r - ring_rad * 1.02) * 16.0, 2.0));
+    float halo_g = exp(-pow((ring_r - ring_rad) * 16.0, 2.0));
+    float halo_b = exp(-pow((ring_r - ring_rad * 0.98) * 16.0, 2.0));
+    vec3 ring_halo = vec3(halo_r * 1.05, halo_g * 0.90, halo_b * 1.25) * 0.11;
+
+    return (anamorphic + (ghosts + ring_halo) * (0.75 + u_space * 0.65)) * vis * lamp_gain;
 }
 
 void main() {
@@ -514,19 +593,30 @@ void main() {
 
     float yaw = u_cam.x;
     float pitch = u_cam.y;
-    float zoom = max(u_cam.z, 0.4);
+    float zoom = clamp(u_cam.z, 0.08, 6.00);
 
-    vec3 target = vec3(PRISM_X, 0.42, PRISM_Z);
+    vec3 target = vec3(PRISM_X, 0.38, PRISM_Z);
     float az = clamp(-0.18 + yaw, -1.52, 1.52);
-    float el = clamp(-0.30 + pitch, -1.46, 0.96);
-    float radius = 3.25;
+    float el = clamp(-0.28 + pitch, -1.46, 0.96);
+
+    float radius;
+    float focal;
+    if (zoom >= 1.0) {
+        float dolly = clamp((zoom - 1.0) / 5.0, 0.0, 1.0);
+        radius = mix(4.15, 1.18, pow(dolly, 0.72));
+        focal = 1.02 * (1.0 + (zoom - 1.0) * 0.42);
+    } else {
+        float pull = clamp((1.0 - zoom) / 0.92, 0.0, 1.0);
+        radius = mix(4.15, 12.50, pow(pull, 1.15));
+        focal = mix(1.02, 0.76, pull);
+    }
+
     vec3 ro = target + radius * vec3(cos(el) * sin(az), sin(el), cos(el) * cos(az));
     ro.z = max(ro.z, 0.08);
 
     vec3 fw = normalize(target - ro);
     vec3 rt = normalize(cross(fw, vec3(0.0, 1.0, 0.0)));
     vec3 up = cross(rt, fw);
-    float focal = 1.04 * zoom;
     vec3 rd = normalize(fw * focal + rt * p.x + up * p.y);
 
     vec3 bulb_pos, lamp_dir;
@@ -549,7 +639,7 @@ void main() {
     float t_obj = 0.0;
     int hit_idx = 0;
     bool hit_obj = false;
-    float max_march = min(t_wall, 7.5);
+    float max_march = min(t_wall, radius + 4.5);
     for (int i = 0; i < 96; i++) {
         vec3 pos = ro + rd * t_obj;
         vec2 d = map_prism_frames(pos);
@@ -582,10 +672,10 @@ void main() {
         col += vec3(1.18, 1.12, 0.98) * top_edge * lamp_gain;
     }
 
-    float hit_t[4];
-    vec3 hit_p[4];
-    vec2 hit_uv[4];
-    int hit_id[4];
+    float hit_t[9];
+    vec3 hit_p[9];
+    vec2 hit_uv[9];
+    int hit_id[9];
     int hit_n = 0;
 
     for (int i = 0; i < NUM_PRISMS; i++) {
@@ -601,9 +691,9 @@ void main() {
         }
     }
 
-    for (int a = 0; a < 4; a++) {
+    for (int a = 0; a < 9; a++) {
         if (a >= hit_n) break;
-        for (int b = a + 1; b < 4; b++) {
+        for (int b = a + 1; b < 9; b++) {
             if (b >= hit_n) break;
             if (hit_t[b] > hit_t[a]) {
                 float tt = hit_t[a]; hit_t[a] = hit_t[b]; hit_t[b] = tt;
@@ -615,13 +705,14 @@ void main() {
     }
 
     float nearest_t = limit_t;
-    for (int k = 0; k < 4; k++) {
+    for (int k = 0; k < 9; k++) {
         if (k >= hit_n) break;
         col = shade_glass_pane(col, rd, hit_p[k], hit_uv[k], bulb_pos, hit_id[k], lamp_gain);
         nearest_t = min(nearest_t, hit_t[k]);
     }
 
     col += refracted_air_glow(ro, rd, rt, up, nearest_t, bulb_pos, lamp_gain);
+    col += cinema_lens_flare(p, ro, fw, rt, up, focal, bulb_pos, lamp_gain);
 
     o_color = vec4(max(col, vec3(0.0)), 1.0);
 }

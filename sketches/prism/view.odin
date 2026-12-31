@@ -15,6 +15,7 @@ EMBED_HUD_VERT :: #load("shaders/hud.vert", string)
 EMBED_HUD_FRAG :: #load("shaders/hud.frag", string)
 
 HUD_MAX :: 128
+NUM_PRISMS :: 9
 
 Hud_Rect :: struct {
 	rect: [4]f32,
@@ -36,11 +37,17 @@ State :: struct {
 	space:         f32,
 	space_goal:    f32,
 	space_vel:     f32,
-	cam:           [3]f32,
-	cam_goal:      [3]f32,
-	cam_drag:      [3]f32,
-	cam_vel:       [3]f32,
-	prism_rot:     [4]f32,
+	cam:              [3]f32,
+	cam_goal:         [3]f32,
+	cam_drag:         [3]f32,
+	cam_vel:          [3]f32,
+	cam_erratic:      f32,
+	cam_erratic_goal: f32,
+	cam_erratic_vel:  f32,
+	erratic_timer:    f32,
+	erratic_step:     u32,
+	erratic_jump:     [3]f32,
+	prism_rot:        [NUM_PRISMS]f32,
 	motion_time:   f32,
 	auto_motion:   bool,
 	band:          [5]f32,
@@ -293,8 +300,8 @@ view_draw_to :: proc(v: ^View, s: ^State, w, h: i32, target_fbo: u32) {
 	gl.Uniform1f(gl.GetUniformLocation(v.scene_prog, "u_lamp"), s.lamp * s.dim)
 	gl.Uniform2f(gl.GetUniformLocation(v.scene_prog, "u_aim"), s.aim.x, s.aim.y)
 	gl.Uniform1f(gl.GetUniformLocation(v.scene_prog, "u_space"), s.space)
-	gl.Uniform3f(gl.GetUniformLocation(v.scene_prog, "u_cam"), s.cam.x, s.cam.y, max(s.cam.z, 0.45))
-	gl.Uniform1fv(gl.GetUniformLocation(v.scene_prog, "u_prism_rot"), 4, &s.prism_rot[0])
+	gl.Uniform3f(gl.GetUniformLocation(v.scene_prog, "u_cam"), s.cam.x, s.cam.y, max(s.cam.z, 0.08))
+	gl.Uniform1fv(gl.GetUniformLocation(v.scene_prog, "u_prism_rot"), NUM_PRISMS, &s.prism_rot[0])
 	gl.Uniform1fv(gl.GetUniformLocation(v.scene_prog, "u_band"), 5, &s.band[0])
 	gl.Uniform1fv(gl.GetUniformLocation(v.scene_prog, "u_ripple"), 5, &s.ripple[0])
 	gl.Uniform1fv(gl.GetUniformLocation(v.scene_prog, "u_top_band"), 7, &s.top_band[0])

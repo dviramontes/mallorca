@@ -141,8 +141,9 @@ test_prism_orca_4x4_sequencer :: proc(t: ^testing.T) {
 					testing.expect_value(t, osc.numbers[0], u8(35))
 					dim_count += 1
 				} else if osc.glyph == 'c' {
-					testing.expect_value(t, osc.count, u8(3))
+					testing.expect_value(t, osc.count, u8(4))
 					testing.expect_value(t, osc.numbers[0], u8(18))
+					testing.expect(t, osc.numbers[3] < 6)
 					cam_count += 1
 				}
 			}

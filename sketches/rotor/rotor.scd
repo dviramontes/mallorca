@@ -1,59 +1,12 @@
-// rotor in SuperCollider: sine waves and stochastic beats, after Richard Devine.
-//
-// Every sound here is a sine, except one sampled voice. Drums are sines that fall, bend each other or feed back into
-// noise. Left is the cosine and right the sine, so the sound draws itself as it plays: a
-// tone is a circle, a decay is a cone, and time is depth.
-//
-// Put the cursor inside the outer parentheses and press Cmd+Return, then play
-// stochastic.orca in Mallorca. rotor.orca works too, without the dice. Cmd+. or closing the
-// window stops everything; evaluate again after. Drag in the window to turn the figure.
-//
-//   =r5 note a b c shape     a new figure, as in the Odin rotor
-//
-//   note     0-z   semitones above C1
-//   a b c    0-z   harmonics, 0 = off. b turns against the others.
-//   shape    0-6   hold swell waist beads gate decay silence
-//
-//   =d4 step density chaos burst     rolls the dice for one step
-//
-//   step     0-f   place in the bar of 16
-//   density  0-z   how unlikely a hit may be and still play
-//   chaos    0-z   0 = the same bar every time, z = nearly free. Also mutates the pattern
-//                  and detunes every drum.
-//   burst    0-z   chance that a hit splits into a ratchet, or starts a roll
-//
-//   =w3 heat fold space      bends the figure's sines, folds them, adds a room
-//   =x2 slice length         loops the last moment of the output. slice counts 64ths of a
-//                            beat, 0 = nothing. Short slices become a pitch. length counts
-//                            Orca frames.
-//   =v7 slice length pitch speed grain scatter level     a cloud of grains from the voice
-//
-//   slice    0-f   where to start, in 16ths of the sample
-//   length   0-z   Orca frames
-//   pitch    0-z   semitones, c = as recorded
-//   speed    0-z   how fast to move through the sample, 0 = frozen, c = as recorded
-//   grain    0-z   4 to 200 ms. Short grains buzz, long ones smear.
-//   scatter  0-z   how far grains stray in place, pitch and time
-//   level    0-z   silent to full
-//
-//   =h1 force                a kick that also spins the rotors
-//   =c3 turn zoom ink        the camera. turn i faces the figure. Odd ink is a light page.
-
 (
-// Match the tempo shown in Mallorca's status line. OSC messages don't carry it.
 ~bpm = 120;
-~rotorOut = 0;      // first output channel, counted from 0
+~rotorOut = 0;
 ~rotorLevel = 0.8;
 
-// The voice, and the seconds of it to use. The dice cut that part into 16 slices, one per
-// step, so with no chaos and a high density a bar plays it in order. Without the file, the
-// sketch runs without a voice.
 ~rotorSample = (thisProcess.nowExecutingPath ? "").dirname
 	+/+ "../../samples/149090__creativeheroes__control-vocoder.wav";
 ~rotorSampleSpan = [0, 1.25];
 
-// How likely each drum is on each of the 16 steps. A step plays when its number, plus some
-// chaos, is more than 1 - density.
 ~rotorOdds = (
 	kick: [1, 0.1, 0.2, 0.55, 0.15, 0.1, 0.7, 0.2, 0.3, 0.6, 0.85, 0.1, 0.25, 0.5, 0.2, 0.4],
 	snap: [0, 0.2, 0.1, 0.3, 1, 0.1, 0.2, 0.6, 0.1, 0.45, 0.1, 0.3, 0.9, 0.2, 0.4, 0.65],
@@ -63,9 +16,6 @@
 	voice: [0.6, 0.2, 0.5, 0.3, 0.1, 0.7, 0.3, 0.5, 0.65, 0.1, 0.4, 0.7, 0.2, 0.5, 0.3, 0.75]
 );
 
-// One SynthDef plays all five drums. freq is in Hz, or a multiple of a note from the figure when
-// `tuned` is true. The sweep starts that many octaves above freq. A modulator at `ratio`
-// bends the carrier by `index`, and `feedback` above 1 turns the modulator into noise.
 ~rotorDrums = (
 	kick: (tuned: false, freq: 48, sweep: 3.4, time: 0.09, ratio: 0.5, index: 0.4, feedback: 0, decay: 0.42, amp: 0.8),
 	snap: (tuned: false, freq: 185, sweep: 1.2, time: 0.03, ratio: 1.47, index: 5, feedback: 1.7, decay: 0.16, amp: 0.55),
@@ -106,9 +56,7 @@ s.waitForBoot {
 		]);
 		var spin = In.kr(spinBus, 3);
 		var hot = Lag.kr(heat, 0.1) * LFDNoise3.kr([1.3, 0.9, 2.1]).range(0.3, 1);
-		// Each rotor bends the next one.
 		var bend = SinOsc.ar(root * k.rotate(1).abs.max(0.5) * [1, 1.003, 0.998]) * hot * 4;
-		// The cosine is a sine a quarter turn ahead. A negative harmonic turns backward.
 		var turns = 3.collect { |i|
 			var freq = (root * k[i]) + spin[i];
 			SinOsc.ar(freq, bend[i] + [pi / 2, 0]) * level[i]
@@ -130,9 +78,6 @@ s.waitForBoot {
 		OffsetOut.ar(out, Balance2.ar(sig[0], sig[1], pan, amp));
 	}).add;
 
-	// Four grains sound at once, so the shorter they are the faster they come. The Hilbert
-	// transform turns the cloud into a cosine and sine pair, so it draws a figure like the
-	// rest. Turning that pair shifts every frequency in it by `shift` Hz.
 	SynthDef(\mallorcaRotorVoice, { |out = 0, buf = 0, start = 0, rate = 1, speed = 1, grain = 0.03,
 		scatter = 0, length = 0.1, shift = 0, amp = 0.3, pan = 0|
 		var perSecond = 4 / grain;
@@ -147,7 +92,6 @@ s.waitForBoot {
 		OffsetOut.ar(out, Balance2.ar(sig[0], sig[1], pan, amp));
 	}).add;
 
-	// A train of pulses that speeds up until it is a tone, or slows down until it is a rhythm.
 	SynthDef(\mallorcaRotorRoll, { |out = 0, freq = 400, from = 8, to = 120, bend = 2, length = 0.5,
 		amp = 0.2, pan = 0|
 		var rate = XLine.ar(from, to, length);
@@ -160,14 +104,12 @@ s.waitForBoot {
 	}).add;
 
 	SynthDef(\mallorcaRotorSpin, { |out = 0, t_force = 0|
-		// In Hz. A hit of 35 adds about 3 turns a second, gone after 3 seconds.
 		Out.kr(out, Decay.kr(t_force, 2.8) * 0.08 * [1, -1.7, 2.6]);
 	}).add;
 
 	SynthDef(\mallorcaRotorMaster, { |out = 0, bodyBus = 0, beatBus = 0, loopBuf = 0, scopeBuf = 0,
 		t_loop = 0, slice = 0.05, hold = 0.2, space = 0, level = 0.8, gate = 1|
 		var beats = In.ar(beatBus, 2);
-		// The drums push the figure out of the way.
 		var duck = 1 - (Amplitude.kr(beats.sum, 0.002, 0.12) * 1.4).clip(0, 0.75);
 		var dry = (In.ar(bodyBus, 2) * 0.27 * duck) + beats;
 		var frames = BufFrames.kr(loopBuf);
@@ -182,8 +124,6 @@ s.waitForBoot {
 		looped = BufRd.ar(2, loopBuf, (Latch.ar(head, trig) - size + at).wrap(0, frames), 1, 2) * edge;
 		sig = XFade2.ar(dry, looped, Lag.ar(held, 0.001) * 2 - 1);
 		sig = LeakDC.ar(sig * 1.2).tanh;
-		// The picture is this signal, a few thousand times a second. Without the filter, noise
-		// and high notes would scribble over the figure.
 		pos = Phasor.ar(0, scopeRate / SampleRate.ir, 0, scopeSize);
 		BufWr.ar(LPF.ar(sig, 650), scopeBuf, pos.floor);
 		SendReply.kr(Impulse.kr(fps), '/mallorcaRotorScope', A2K.kr(pos));
@@ -192,13 +132,10 @@ s.waitForBoot {
 		Out.ar(out, Limiter.ar(sig * level, 0.9) * EnvGen.kr(Env.asr(0.01, 1, 0.3), gate, doneAction: 2));
 	}).add;
 
-	// Drawing can hold up a message by some milliseconds. This follows Orca's clock and gives the
-	// delay that puts a sound on it. A jump of over a third of a frame counts as a new start.
 	steady = {
 		var now = thisThread.seconds;
 		var due = tick + (((now - tick) / frame).round * frame);
 		if((now - due).abs > (frame / 3)) { tick = now } {
-			// Messages of one frame share its time.
 			if(due - tick > (frame / 2)) { tick = due + ((now - due) * 0.1) };
 		};
 		base = (late + tick - now).max(0);
@@ -208,7 +145,6 @@ s.waitForBoot {
 
 	hit = { |name, amp, delay, bend = 1, pan = 0|
 		var d = ~rotorDrums[name];
-		// Every parameter wanders by up to about an octave at full chaos.
 		var loose = { |x, much = 1| x * (2 ** gauss.(chaos * 0.4 * much)) };
 		var freq = if(d[\tuned]) { notes.choose * d[\freq] } { d[\freq] };
 		s.makeBundle(base + delay, {
@@ -253,21 +189,17 @@ s.waitForBoot {
 			var over = chance + gauss.(chaos * 0.35) - (1 - density);
 			if(density > 0 and: { over >= 0 }) {
 				var amp = (0.55 + over).min(1), pan = if(name == \kick) { 0 } { 0.7.rand2 };
-				// A little late, never early.
 				var drag = gauss.(chaos * 0.006).abs;
 				var count = if((burst * if(name == \kick) { 0.2 } { 0.6 }).coin) {
 					[2, 3, 4, 5, 6, 8].wchoose([4, 5, 5, 2, 3, 2].normalizeSum)
 				} { 1 };
-				// Each gap is a multiple of the last, so a ratchet speeds up or slows down.
 				var ratio = [1, 0.8, 0.65, 1.3].choose;
 				var gaps = count.collect { |i| ratio ** i }.normalizeSum * frame * [1, 1, 2].choose;
 				var rising = 2 ** (0.3.rand2), at = 0;
-				// Chaos jumps around in the sample. A ratchet repeats its slice.
 				var slice = if((chaos * 0.8).coin) { 16.rand } { step };
 				var shift = gauss.(chaos * 150);
 				var speed = if(chaos.coin) { [0, 0.25, 0.5, -1, 2].choose } { 1 };
 				var grain = 0.02 * (2 ** gauss.(chaos * 1.5));
-				// A slow or frozen cloud may ring past its step.
 				var hold = if(speed.abs < 1) { [1, 2, 4].choose } { 1 };
 				count.do { |i|
 					var loud = amp * if(count > 1) { i.linlin(0, count - 1, 0.5, 0.9) } { 1 };
@@ -282,7 +214,6 @@ s.waitForBoot {
 				};
 				fired[name] = [step, Main.elapsedTime];
 			};
-			// The pattern drifts, and is slowly pulled back to where it began.
 			if((chaos * 0.12).coin) { odds[name][step] = chance.blend(1.0.rand, 0.5) };
 			odds[name][step] = odds[name][step].blend(~rotorOdds[name][step], 0.03);
 		};
@@ -302,7 +233,6 @@ s.waitForBoot {
 		var older = if(ink) { Color.new255(30, 70, 140) } { Color.new255(86, 150, 235) };
 		var font = Font.monospace(11);
 		var a = (turn + drag).degrad, tilt = 0.3 * sin(a);
-		// Depth runs from the newest sample, in front, to one beat ago.
 		var depth = (Signal.series(length, 1, -1 / length) - 0.4) * 2.3;
 		var px = (xs * cos(a)) + (depth * sin(a));
 		var d = (depth * cos(a)) - (xs * sin(a));
@@ -313,14 +243,12 @@ s.waitForBoot {
 		var bands = 32, now = Main.elapsedTime, rows, cell;
 		Pen.fillColor = paper;
 		Pen.fillRect(Rect(0, 0, w, h));
-		Pen.width = 0.5; // much faster than 1
+		Pen.width = 0.5;
 		bands.do { |i|
 			var from = (length * i / bands).asInteger, to = (length * (i + 1) / bands).asInteger.min(length - 1);
 			var age = 1 - ((i + 1) / bands);
 			var color = newer.blend(older, age ** 0.7), fade = (1 - age) ** 0.8 * 0.9 + 0.1;
-			// Ribs from each sample to the one a period before it make the surface.
 			Pen.strokeColor = color.copy.alpha_(fade * 0.5);
-			// In small batches: one long path that crosses itself takes far longer to stroke.
 			(from, from + 6 .. to - 1).do { |j|
 				if(j >= period) { Pen.line(sx[j] @ sy[j], sx[j - period] @ sy[j - period]); Pen.stroke };
 			};
@@ -330,7 +258,6 @@ s.waitForBoot {
 				Pen.stroke;
 			};
 		};
-		// The dice: a bar is as tall as its odds, and the line is what a hit has to reach.
 		cell = (w - 130) / 16;
 		names.do { |name, r|
 			var y = h - 160 + (r * 26);
@@ -467,7 +394,6 @@ s.waitForBoot {
 		};
 	}, '/c');
 
-	// The server says how far it has written, and the picture fetches what is new.
 	OSCdef(\mallorcaRotorScope, { |msg|
 		var pos = msg[3].asInteger, new = (pos - scopeAt).wrap(0, scopeSize - 1);
 		var from = scopeAt, ease = 1 - exp(-1 / fps / 0.4);
@@ -494,7 +420,6 @@ s.waitForBoot {
 			master.set(\gate, 0);
 			~rotorStop = nil;
 			{ if(window.notNil and: { window.isClosed.not }) { window.close } }.defer;
-			// After the master has faded.
 			SystemClock.sched(0.5, {
 				[sources, spinner].do { |node| if(node.isPlaying) { node.free } };
 				[bodyBus, beatBus, spinBus, loopBuf, scopeBuf, voiceBuf].do(_.free);
@@ -509,7 +434,6 @@ s.waitForBoot {
 		window = Window("rotor", Rect(160, 80, 700, 860));
 		~rotorWindow = window;
 		view = UserView(window, window.view.bounds).resize_(5);
-		// Drawing blocks OSC, so it rests for longer than it worked.
 		view.drawFunc = { |v|
 			var start = Main.elapsedTime;
 			draw.(v.bounds.width, v.bounds.height);
@@ -524,5 +448,3 @@ s.waitForBoot {
 	}.defer;
 };
 )
-
-// NetAddr.localAddr.sendMsg('/v', 0, 10, 12, 12, 20, 0, 35);
