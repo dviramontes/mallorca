@@ -82,6 +82,9 @@ parse_osc :: proc(data: []u8) -> (message: Message, is_orca: bool, ok: bool) {
 	case 'l':
 		ok = message.count == 4
 		is_orca = ok
+	case 'd':
+		ok = message.count == 1
+		is_orca = ok
 	case 'c':
 		ok = message.count == 3
 		is_orca = ok

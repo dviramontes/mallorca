@@ -11,7 +11,7 @@
 s.waitForBoot {
 	var shaderAddr = NetAddr("127.0.0.1", ~prismShaderPort);
 	var bus, bed, master, watchdog, stop, stopped = false;
-	var lamp = 1.0, aimX = 0.0, aimY = 0.0, space = 0.32;
+	var lamp = 1.0, dim = 1.0, aimX = 0.0, aimY = 0.0, space = 0.32;
 	var lastMsg = -100.0, bedOn = false;
 	var bandPans = [-0.68, -0.34, 0.0, 0.34, 0.68];
 	var bandRatios = [1.0, 1.5, 2.0, 2.756, 3.98];
@@ -162,10 +162,18 @@ s.waitForBoot {
 			aimX = (msg[2] - 18) / 17;
 			aimY = (msg[3] - 18) / 17;
 			space = msg[4] / 35;
-			bed.set(\lamp, lamp, \aimX, aimX, \aimY, aimY);
+			bed.set(\lamp, lamp * dim, \aimX, aimX, \aimY, aimY);
 			master.set(\space, space);
 		};
 	}, '/l');
+
+	OSCdef(\mallorcaPrismDimOsc, { |msg|
+		if(msg.size >= 2) {
+			touch.value;
+			dim = msg[1] / 35;
+			bed.set(\lamp, lamp * dim);
+		};
+	}, '/d');
 
 	OSCdef(\mallorcaPrismAudioOut, { |msg|
 		shaderAddr.sendMsg('/a', msg[3] * 2.4, msg[4] * 2.4, msg[5] * 2.8, msg[6] * 3.2);
@@ -176,7 +184,7 @@ s.waitForBoot {
 			stopped = true;
 			CmdPeriod.remove(stop);
 			watchdog.stop;
-			[\mallorcaPrismStepOsc, \mallorcaPrismTopStepOsc, \mallorcaPrismLightOsc, \mallorcaPrismAudioOut].do { |k| OSCdef(k).free };
+			[\mallorcaPrismStepOsc, \mallorcaPrismTopStepOsc, \mallorcaPrismLightOsc, \mallorcaPrismDimOsc, \mallorcaPrismAudioOut].do { |k| OSCdef(k).free };
 			bed.set(\gate, 0);
 			master.set(\gate, 0);
 			~prismStop = nil;
@@ -186,6 +194,6 @@ s.waitForBoot {
 	~prismStop = stop;
 	CmdPeriod.add(stop);
 
-	"mallorca: prism listening for /s /t and /l on port %, sending /a to %".format(NetAddr.langPort, ~prismShaderPort).postln;
+	"mallorca: prism listening for /s /t /l and /d on port %, sending /a to %".format(NetAddr.langPort, ~prismShaderPort).postln;
 };
 )

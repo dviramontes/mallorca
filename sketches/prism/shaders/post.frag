@@ -27,26 +27,27 @@ void main() {
 
     vec3 bloom = vec3(0.0);
     float total = 0.0;
-    const vec2 dirs[8] = vec2[8](
+    const vec2 dirs[12] = vec2[12](
         vec2(1.0, 0.0), vec2(-1.0, 0.0), vec2(0.0, 1.0), vec2(0.0, -1.0),
-        vec2(0.707, 0.707), vec2(-0.707, 0.707), vec2(0.707, -0.707), vec2(-0.707, -0.707)
+        vec2(0.866, 0.5), vec2(-0.866, 0.5), vec2(0.866, -0.5), vec2(-0.866, -0.5),
+        vec2(0.5, 0.866), vec2(-0.5, 0.866), vec2(0.5, -0.866), vec2(-0.5, -0.866)
     );
-    float radii[3] = float[3](4.0, 13.0, 28.0);
-    float weights[3] = float[3](0.45, 0.35, 0.20);
+    float radii[3] = float[3](3.0, 9.0, 20.0);
+    float weights[3] = float[3](0.46, 0.34, 0.20);
 
     for (int r = 0; r < 3; r++) {
-        for (int i = 0; i < 8; i++) {
+        for (int i = 0; i < 12; i++) {
             vec2 off = dirs[i] * radii[r] * texel;
             vec3 s = texture(u_scene, clamp(uv + off, vec2(0.0), vec2(1.0))).rgb;
             float lum = dot(s, vec3(0.2126, 0.7152, 0.0722));
-            vec3 hi = s * smoothstep(0.48, 1.55, lum);
+            vec3 hi = s * smoothstep(0.45, 1.45, lum);
             bloom += hi * weights[r];
             total += weights[r];
         }
     }
     bloom /= max(total, 1.0);
 
-    vec3 hdr = base + bloom * (0.44 + u_space * 0.40);
+    vec3 hdr = base + bloom * (0.52 + u_space * 0.44);
 
     vec2 centered = uv - 0.5;
     float vig = 1.0 - dot(centered, centered) * 0.52;

@@ -26,30 +26,38 @@ Messages (0 to z):
     =s4 x y band note      lower prism 4x4 step (x 0-3, y 0-3, band 0-4, note 0=rest)
     =t4 x y band note      upper prism 4x4 step (x 0-3, y 0-3, band 0-6, note 0=rest)
     =l4 lamp aimX aimY space
-                           spotlight brightness, aim (i=center), room bloom and reverb
-    =c3 yaw pitch zoom     camera offset (i=reference angle)
+                           main light brightness, 180-deg side sweep, height, bloom/reverb
+    =d1 dim                main light master dimmer (0=off, z=full)
+    =c3 yaw pitch zoom     180-deg camera orbit (i=center; pitch 0=underneath looking up)
 
 Controls:
-    Drag         orbit camera
-    Shift+Drag   aim spotlight
+    Drag         orbit camera (180 deg left/right and all the way underneath)
+    Shift+Drag   sweep light source (180 deg left/right and above/below)
     Scroll       zoom
     1-5          pulse lower prism bands 0-4
     Shift+1-7    pulse upper prism bands 0-6
+    M            toggle auto rotation
     H            toggle 4x4 step HUD
     R            reset camera and spotlight
     Escape       quit
 
 Options:
-    --port=57130 --sc-port=57120`
+    --port=57130 --sc-port=57120 --render=PATH`
 
 Options :: struct {
 	port:    int,
 	sc_port: int,
 	render:  string,
+	dim:     f32,
+	has_dim: bool,
+	aim:     [2]f32,
+	cam:     [3]f32,
+	has_cam: bool,
+	rot:     [4]f32,
 }
 
 parse_options :: proc(args: []string) -> (o: Options, ok: bool) {
-	o = {57130, 57120, ""}
+	o = {port = 57130, sc_port = 57120, dim = 1.0, cam = {0, 0, 1}}
 	for arg in args {
 		name, _, value := strings.partition(arg, "=")
 		good: bool
@@ -62,6 +70,38 @@ parse_options :: proc(args: []string) -> (o: Options, ok: bool) {
 			good &&= o.sc_port >= 0 && o.sc_port < 65536
 		case "--render":
 			o.render, good = value, value != ""
+		case "--dim":
+			v, pok := strconv.parse_f32(value)
+			o.dim, o.has_dim, good = clamp(v, 0, 1), true, pok
+		case "--aim":
+			xs, _, ys := strings.partition(value, ",")
+			x, ok1 := strconv.parse_f32(xs)
+			y, ok2 := strconv.parse_f32(ys)
+			o.aim, good = {clamp(x, -1, 1), clamp(y, -1, 1)}, ok1 && ok2
+		case "--cam":
+			p1, _, rest := strings.partition(value, ",")
+			p2, _, p3 := strings.partition(rest, ",")
+			yaw, ok1 := strconv.parse_f32(p1)
+			pitch, ok2 := strconv.parse_f32(p2)
+			zoom, ok3 := strconv.parse_f32(p3)
+			o.cam, o.has_cam, good = {yaw, pitch, zoom}, true, ok1 && ok2 && ok3
+		case "--rot":
+			parts := strings.split(value, ",", context.temp_allocator)
+			good = len(parts) == 2 || len(parts) == 4
+			if good {
+				for part, i in parts {
+					r, pok := strconv.parse_f32(part)
+					if !pok {
+						good = false
+						break
+					}
+					o.rot[i] = r
+				}
+				if len(parts) == 2 {
+					o.rot[2] = o.rot[0] * 0.7
+					o.rot[3] = o.rot[1] * 0.7
+				}
+			}
 		}
 		if !good {
 			fmt.eprintfln("cannot use %s", arg)
@@ -71,13 +111,46 @@ parse_options :: proc(args: []string) -> (o: Options, ok: bool) {
 	return o, true
 }
 
+ease_in_out_quad :: proc(t: f32) -> f32 {
+	x := clamp(t, 0.0, 1.0)
+	if x < 0.5 {
+		return 2.0 * x * x
+	}
+	u := -2.0 * x + 2.0
+	return 1.0 - (u * u) * 0.5
+}
+
+ease_ping_pong :: proc(phase: f32) -> f32 {
+	c := math.mod(phase, 1.0)
+	if c < 0.0 {
+		c += 1.0
+	}
+	if c < 0.5 {
+		return ease_in_out_quad(c * 2.0) * 2.0 - 1.0
+	}
+	return (1.0 - ease_in_out_quad((c - 0.5) * 2.0)) * 2.0 - 1.0
+}
+
+smooth_damp :: proc(x, v: ^f32, target, smooth_time, dt: f32) {
+	omega := 2.0 / max(smooth_time, 0.001)
+	k := omega * dt
+	decay := 1.0 / (1.0 + k + 0.48 * k * k + 0.235 * k * k * k)
+	change := x^ - target
+	temp := (v^ + omega * change) * dt
+	v^ = (v^ - omega * temp) * decay
+	x^ = target + (change + temp) * decay
+}
+
 state_init :: proc(s: ^State) {
 	s.lamp = 1.0
 	s.lamp_goal = 1.0
+	s.dim = 1.0
+	s.dim_goal = 1.0
 	s.space = 0.32
 	s.space_goal = 0.32
 	s.cam = {0, 0, 1}
 	s.cam_goal = {0, 0, 1}
+	s.auto_motion = true
 }
 
 pulse_band :: proc(s: ^State, band: int, strength: f32) {
@@ -128,13 +201,15 @@ apply_message :: proc(s: ^State, msg: Message) {
 		}
 	case 'l':
 		s.lamp_goal = f32(msg.ints[0]) / 35.0
-		s.aim_goal.x = (f32(msg.ints[1]) - 18.0) / 17.0
-		s.aim_goal.y = (f32(msg.ints[2]) - 18.0) / 17.0
+		s.aim_goal.x = clamp((f32(msg.ints[1]) - 18.0) / 17.0, -1.0, 1.0)
+		s.aim_goal.y = clamp((f32(msg.ints[2]) - 18.0) / 17.0, -1.0, 1.0)
 		s.space_goal = f32(msg.ints[3]) / 35.0
+	case 'd':
+		s.dim_goal = f32(msg.ints[0]) / 35.0
 	case 'c':
-		s.cam_goal.x = (f32(msg.ints[0]) - 18.0) / 17.0 * 0.55
-		s.cam_goal.y = (f32(msg.ints[1]) - 18.0) / 17.0 * 0.35
-		s.cam_goal.z = 0.70 + (f32(msg.ints[2]) / 35.0) * 0.70
+		s.cam_goal.x = clamp((f32(msg.ints[0]) - 18.0) / 17.0, -1.0, 1.0) * 1.50
+		s.cam_goal.y = clamp((f32(msg.ints[1]) - 18.0) / 17.0, -1.0, 1.0) * 1.12
+		s.cam_goal.z = 0.55 + (f32(msg.ints[2]) / 35.0) * 1.15
 	case 'a':
 		for i in 0 ..< min(msg.count, 4) {
 			s.audio_goal[i] = clamp(msg.floats[i], 0.0, 2.0)
@@ -144,13 +219,38 @@ apply_message :: proc(s: ^State, msg: Message) {
 
 state_update :: proc(s: ^State, dt: f32) {
 	s.time += dt
-	ease := 1.0 - math.exp(-dt * 6.5)
 	audio_ease := 1.0 - math.exp(-dt * 18.0)
 
-	s.lamp += (s.lamp_goal - s.lamp) * ease
-	s.aim += (s.aim_goal - s.aim) * ease
-	s.space += (s.space_goal - s.space) * ease
-	s.cam += (s.cam_goal - s.cam) * ease
+	smooth_damp(&s.lamp, &s.lamp_vel, s.lamp_goal, 0.32, dt)
+	smooth_damp(&s.dim, &s.dim_vel, s.dim_goal, 0.38, dt)
+	smooth_damp(&s.space, &s.space_vel, s.space_goal, 0.45, dt)
+
+	aim_target := [2]f32 {
+		clamp(s.aim_goal.x + s.aim_drag.x, -1.0, 1.0),
+		clamp(s.aim_goal.y + s.aim_drag.y, -1.0, 1.0),
+	}
+	smooth_damp(&s.aim.x, &s.aim_vel.x, aim_target.x, 0.55, dt)
+	smooth_damp(&s.aim.y, &s.aim_vel.y, aim_target.y, 0.55, dt)
+
+	cam_auto := [2]f32{}
+	if s.auto_motion {
+		s.motion_time += dt
+		s.prism_rot[0] = ease_in_out_quad(math.mod(s.motion_time / 20.0, 1.0)) * math.TAU
+		s.prism_rot[1] = -ease_in_out_quad(math.mod(s.motion_time / 26.0, 1.0)) * math.TAU
+		s.prism_rot[2] = ease_in_out_quad(math.mod(s.motion_time / 34.0, 1.0)) * math.TAU
+		s.prism_rot[3] = -ease_in_out_quad(math.mod(s.motion_time / 44.0, 1.0)) * math.TAU
+		cam_auto.x = -ease_ping_pong(s.motion_time / 40.0 + 0.25) * 1.15
+		cam_auto.y = ease_ping_pong(s.motion_time / 54.0 + 0.25) * 0.26
+	}
+
+	cam_target := [3]f32 {
+		s.cam_goal.x + s.cam_drag.x + cam_auto.x,
+		s.cam_goal.y + s.cam_drag.y + cam_auto.y,
+		max(s.cam_goal.z + s.cam_drag.z, 0.45),
+	}
+	smooth_damp(&s.cam.x, &s.cam_vel.x, cam_target.x, 0.85, dt)
+	smooth_damp(&s.cam.y, &s.cam_vel.y, cam_target.y, 0.85, dt)
+	smooth_damp(&s.cam.z, &s.cam_vel.z, cam_target.z, 0.55, dt)
 
 	for i in 0 ..< 4 {
 		s.audio[i] += (s.audio_goal[i] - s.audio[i]) * audio_ease
@@ -197,6 +297,10 @@ key_callback :: proc "c" (window: glfw.WindowHandle, key, scancode, action, mods
 	case glfw.KEY_H:
 		if s != nil {
 			s.show_hud = !s.show_hud
+		}
+	case glfw.KEY_M:
+		if s != nil {
+			s.auto_motion = !s.auto_motion
 		}
 	case glfw.KEY_R:
 		if s != nil {
@@ -281,6 +385,17 @@ main :: proc() {
 	state := new(State)
 	defer free(state)
 	state_init(state)
+	if options.has_dim {
+		state.dim = options.dim
+		state.dim_goal = options.dim
+	}
+	state.aim = options.aim
+	state.aim_goal = options.aim
+	if options.has_cam {
+		state.cam = options.cam
+		state.cam_goal = options.cam
+	}
+	state.prism_rot = options.rot
 
 	fb_w, fb_h := glfw.GetFramebufferSize(window)
 	if options.render != "" {
@@ -347,11 +462,11 @@ main :: proc() {
 				glfw.GetKey(window, glfw.KEY_LEFT_SHIFT) == glfw.PRESS ||
 				glfw.GetKey(window, glfw.KEY_RIGHT_SHIFT) == glfw.PRESS
 			if shift {
-				state.aim_drag.x = clamp(state.aim_drag.x + dx * 0.003, -1.0, 1.0)
-				state.aim_drag.y = clamp(state.aim_drag.y + dy * 0.003, -1.0, 1.0)
+				state.aim_drag.x = clamp(state.aim_drag.x + dx * 0.004, -1.0, 1.0)
+				state.aim_drag.y = clamp(state.aim_drag.y - dy * 0.004, -1.0, 1.0)
 			} else {
-				state.cam_drag.x = clamp(state.cam_drag.x - dx * 0.003, -0.75, 0.75)
-				state.cam_drag.y = clamp(state.cam_drag.y + dy * 0.003, -0.45, 0.45)
+				state.cam_drag.x = clamp(state.cam_drag.x - dx * 0.0045, -1.52, 1.52)
+				state.cam_drag.y = clamp(state.cam_drag.y + dy * 0.0045, -1.18, 1.18)
 			}
 		}
 		prev_x, prev_y = cx, cy

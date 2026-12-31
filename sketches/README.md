@@ -84,10 +84,13 @@ audio levels back to the shader.
 | --- | --- |
 | `=s4` | Lower prism 4x4 step: `x`, `y`, `band` (`0`-`4`), and `note` (`0` = rest) |
 | `=t4` | Upper prism 4x4 step: `x`, `y`, `band` (`0`-`6`), and `note` (`0` = rest) |
-| `=l4` | Spotlight brightness, `aimX`, `aimY` (`i` = center), and room `space` |
-| `=c3` | Camera `yaw`, `pitch`, and `zoom` (`i` = reference framing) |
+| `=l4` | Main light brightness, 180-deg side sweep `aimX`, elevation `aimY`, and `space` |
+| `=d1` | Main light master dimmer (`0` = off, `z` = full) |
+| `=c3` | 180-deg camera `yaw`, `pitch` (`0` = underneath looking up), and `zoom` |
 
 Edit `sketches/prism/shaders/scene.frag` or `post.frag` while running to
-hot-reload shaders live. Drag to orbit, `Shift+Drag` to aim the light, `1`-`5`
-to pulse lower bands, `Shift+1`-`7` to pulse upper bands, `H` for the 4x4 step
-HUD, and `R` to reset.
+hot-reload shaders live. Both prisms rotate slowly in opposite directions in
+place while the camera counter-orbits smoothly using `easeInOutQuad`. Drag to
+orbit (180 deg and underneath), `Shift+Drag` to sweep the light across 180 deg
+or underneath, `1`-`5` to pulse lower bands, `Shift+1`-`7` to pulse upper
+bands, `M` to toggle auto rotation, `H` for the 4x4 step HUD, and `R` to reset.

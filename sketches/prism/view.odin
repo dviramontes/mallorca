@@ -25,14 +25,24 @@ State :: struct {
 	time:          f32,
 	lamp:          f32,
 	lamp_goal:     f32,
+	lamp_vel:      f32,
+	dim:           f32,
+	dim_goal:      f32,
+	dim_vel:       f32,
 	aim:           [2]f32,
 	aim_goal:      [2]f32,
 	aim_drag:      [2]f32,
+	aim_vel:       [2]f32,
 	space:         f32,
 	space_goal:    f32,
+	space_vel:     f32,
 	cam:           [3]f32,
 	cam_goal:      [3]f32,
 	cam_drag:      [3]f32,
+	cam_vel:       [3]f32,
+	prism_rot:     [4]f32,
+	motion_time:   f32,
+	auto_motion:   bool,
 	band:          [5]f32,
 	ripple:        [5]f32,
 	top_band:      [7]f32,
@@ -280,12 +290,11 @@ view_draw_to :: proc(v: ^View, s: ^State, w, h: i32, target_fbo: u32) {
 
 	gl.Uniform2f(gl.GetUniformLocation(v.scene_prog, "u_res"), f32(w), f32(h))
 	gl.Uniform1f(gl.GetUniformLocation(v.scene_prog, "u_time"), s.time)
-	gl.Uniform1f(gl.GetUniformLocation(v.scene_prog, "u_lamp"), s.lamp)
-	aim := s.aim + s.aim_drag
-	gl.Uniform2f(gl.GetUniformLocation(v.scene_prog, "u_aim"), aim.x, aim.y)
+	gl.Uniform1f(gl.GetUniformLocation(v.scene_prog, "u_lamp"), s.lamp * s.dim)
+	gl.Uniform2f(gl.GetUniformLocation(v.scene_prog, "u_aim"), s.aim.x, s.aim.y)
 	gl.Uniform1f(gl.GetUniformLocation(v.scene_prog, "u_space"), s.space)
-	cam := s.cam + s.cam_drag
-	gl.Uniform3f(gl.GetUniformLocation(v.scene_prog, "u_cam"), cam.x, cam.y, max(cam.z, 0.5))
+	gl.Uniform3f(gl.GetUniformLocation(v.scene_prog, "u_cam"), s.cam.x, s.cam.y, max(s.cam.z, 0.45))
+	gl.Uniform1fv(gl.GetUniformLocation(v.scene_prog, "u_prism_rot"), 4, &s.prism_rot[0])
 	gl.Uniform1fv(gl.GetUniformLocation(v.scene_prog, "u_band"), 5, &s.band[0])
 	gl.Uniform1fv(gl.GetUniformLocation(v.scene_prog, "u_ripple"), 5, &s.ripple[0])
 	gl.Uniform1fv(gl.GetUniformLocation(v.scene_prog, "u_top_band"), 7, &s.top_band[0])

@@ -74,6 +74,12 @@ test_parse_osc_messages :: proc(t: ^testing.T) {
 	testing.expect_value(t, msg_l.path, u8('l'))
 	testing.expect_value(t, msg_l.ints[0], i32(35))
 
+	pkt_d := encode_osc_ints('d', {18}, buf[:])
+	msg_d, is_orca_d, ok_d := parse_osc(pkt_d)
+	testing.expect(t, ok_d && is_orca_d)
+	testing.expect_value(t, msg_d.path, u8('d'))
+	testing.expect_value(t, msg_d.ints[0], i32(18))
+
 	pkt_a := encode_osc_floats('a', {0.5, 0.25, 0.4, 0.75}, buf[:])
 	msg_a, is_orca_a, ok_a := parse_osc(pkt_a)
 	testing.expect(t, ok_a && !is_orca_a)
@@ -105,6 +111,8 @@ test_prism_orca_4x4_sequencer :: proc(t: ^testing.T) {
 	step_count := 0
 	top_count := 0
 	light_count := 0
+	dim_count := 0
+	cam_count := 0
 
 	for tick in uint(0) ..< 32 {
 		orca.run_tick(grid, marks, tick, 0, &events)
@@ -128,6 +136,14 @@ test_prism_orca_4x4_sequencer :: proc(t: ^testing.T) {
 					testing.expect_value(t, osc.count, u8(4))
 					testing.expect(t, osc.numbers[0] >= 26)
 					light_count += 1
+				} else if osc.glyph == 'd' {
+					testing.expect_value(t, osc.count, u8(1))
+					testing.expect_value(t, osc.numbers[0], u8(35))
+					dim_count += 1
+				} else if osc.glyph == 'c' {
+					testing.expect_value(t, osc.count, u8(3))
+					testing.expect_value(t, osc.numbers[0], u8(18))
+					cam_count += 1
 				}
 			}
 		}
@@ -136,4 +152,16 @@ test_prism_orca_4x4_sequencer :: proc(t: ^testing.T) {
 	testing.expect_value(t, step_count, 16)
 	testing.expect_value(t, top_count, 16)
 	testing.expect_value(t, light_count, 16)
+	testing.expect_value(t, dim_count, 16)
+	testing.expect_value(t, cam_count, 8)
+}
+
+@(test)
+test_ease_in_out_quad_continuity :: proc(t: ^testing.T) {
+	testing.expect_value(t, ease_in_out_quad(0.0), f32(0.0))
+	testing.expect_value(t, ease_in_out_quad(0.5), f32(0.5))
+	testing.expect_value(t, ease_in_out_quad(1.0), f32(1.0))
+	testing.expect(t, abs(ease_ping_pong(0.0) - ease_ping_pong(1.0)) < 1e-5)
+	testing.expect(t, abs(ease_ping_pong(0.25)) < 1e-5)
+	testing.expect(t, abs(ease_ping_pong(0.75)) < 1e-5)
 }
