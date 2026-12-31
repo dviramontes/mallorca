@@ -14,7 +14,7 @@ EMBED_POST_FRAG :: #load("shaders/post.frag", string)
 EMBED_HUD_VERT :: #load("shaders/hud.vert", string)
 EMBED_HUD_FRAG :: #load("shaders/hud.frag", string)
 
-HUD_MAX :: 64
+HUD_MAX :: 128
 
 Hud_Rect :: struct {
 	rect: [4]f32,
@@ -22,26 +22,32 @@ Hud_Rect :: struct {
 }
 
 State :: struct {
-	time:       f32,
-	lamp:       f32,
-	lamp_goal:  f32,
-	aim:        [2]f32,
-	aim_goal:   [2]f32,
-	aim_drag:   [2]f32,
-	space:      f32,
-	space_goal: f32,
-	cam:        [3]f32,
-	cam_goal:   [3]f32,
-	cam_drag:   [3]f32,
-	band:       [5]f32,
-	ripple:     [5]f32,
-	audio:      [4]f32,
-	audio_goal: [4]f32,
-	step_x:     int,
-	step_y:     int,
-	step_band:  [16]int,
-	step_glow:  [16]f32,
-	show_hud:   bool,
+	time:          f32,
+	lamp:          f32,
+	lamp_goal:     f32,
+	aim:           [2]f32,
+	aim_goal:      [2]f32,
+	aim_drag:      [2]f32,
+	space:         f32,
+	space_goal:    f32,
+	cam:           [3]f32,
+	cam_goal:      [3]f32,
+	cam_drag:      [3]f32,
+	band:          [5]f32,
+	ripple:        [5]f32,
+	top_band:      [7]f32,
+	top_ripple:    [7]f32,
+	audio:         [4]f32,
+	audio_goal:    [4]f32,
+	step_x:        int,
+	step_y:        int,
+	step_band:     [16]int,
+	step_glow:     [16]f32,
+	top_step_x:    int,
+	top_step_y:    int,
+	top_step_band: [16]int,
+	top_step_glow: [16]f32,
+	show_hud:      bool,
 }
 
 View :: struct {
@@ -68,6 +74,16 @@ BAND_RGB := [5][3]f32 {
 	{0.16, 0.44, 0.98},
 	{0.42, 0.24, 0.88},
 	{0.88, 0.26, 0.62},
+}
+
+TOP_BAND_RGB := [7][3]f32 {
+	{1.00, 0.54, 0.28},
+	{1.00, 0.84, 0.22},
+	{0.62, 0.94, 0.26},
+	{0.18, 0.88, 0.56},
+	{0.14, 0.72, 0.96},
+	{0.96, 0.28, 0.42},
+	{0.88, 0.46, 0.84},
 }
 
 compile_program :: proc(name, vertex, fragment: string) -> (program: u32, ok: bool) {
@@ -197,38 +213,53 @@ hud_push :: proc(v: ^View, x, y, w, h: f32, tint: [4]f32) {
 build_hud :: proc(v: ^View, s: ^State, w, h: f32) {
 	v.hud_count = 0
 	pad := f32(28)
-	cell := f32(22)
-	gap := f32(5)
+	cell := f32(18)
+	gap := f32(4)
 	grid_size := cell * 4 + gap * 3
 	x0 := pad
-	y0 := h - pad - grid_size
+	y_bot := h - pad - grid_size
+	y_top := y_bot - grid_size - 24
 
-	hud_push(v, x0 - 10, y0 - 10, grid_size + 20, grid_size + 20, {0.06, 0.07, 0.09, 0.55})
+	hud_push(v, x0 - 10, y_top - 10, grid_size + 20, grid_size * 2 + 44, {0.06, 0.07, 0.09, 0.55})
 
 	for row in 0 ..< 4 {
 		for col in 0 ..< 4 {
 			idx := row * 4 + col
 			cx := x0 + f32(col) * (cell + gap)
-			cy := y0 + f32(row) * (cell + gap)
-			active := col == s.step_x && row == s.step_y
-			glow := s.step_glow[idx]
-			bc := BAND_RGB[clamp(s.step_band[idx], 0, 4)]
+
+			cy_top := y_top + f32(row) * (cell + gap)
+			active_top := col == s.top_step_x && row == s.top_step_y
+			glow_top := s.top_step_glow[idx]
+			tc := TOP_BAND_RGB[clamp(s.top_step_band[idx], 0, 6)]
 			base := [3]f32{0.20, 0.22, 0.25}
-			mix_amt := clamp(glow + (0.35 if active else 0.0), 0.0, 1.0)
-			rgb := base * (1 - mix_amt) + bc * mix_amt
-			alpha := f32(0.45 + 0.50 * mix_amt)
-			hud_push(v, cx, cy, cell, cell, {rgb.r, rgb.g, rgb.b, alpha})
+			mix_top := clamp(glow_top + (0.35 if active_top else 0.0), 0.0, 1.0)
+			rgb_top := base * (1 - mix_top) + tc * mix_top
+			hud_push(v, cx, cy_top, cell, cell, {rgb_top.r, rgb_top.g, rgb_top.b, 0.45 + 0.50 * mix_top})
+
+			cy_bot := y_bot + f32(row) * (cell + gap)
+			active_bot := col == s.step_x && row == s.step_y
+			glow_bot := s.step_glow[idx]
+			bc := BAND_RGB[clamp(s.step_band[idx], 0, 4)]
+			mix_bot := clamp(glow_bot + (0.35 if active_bot else 0.0), 0.0, 1.0)
+			rgb_bot := base * (1 - mix_bot) + bc * mix_bot
+			hud_push(v, cx, cy_bot, cell, cell, {rgb_bot.r, rgb_bot.g, rgb_bot.b, 0.45 + 0.50 * mix_bot})
 		}
 	}
 
 	bar_x := x0 + grid_size + 22
-	bar_w := f32(10)
-	bar_gap := f32(6)
+	bar_w := f32(9)
+	bar_gap := f32(5)
+	for i in 0 ..< 7 {
+		tc := TOP_BAND_RGB[i]
+		bh := max(4.0, grid_size * clamp(0.18 + s.top_band[i] * 0.82, 0.0, 1.0))
+		bx := bar_x + f32(i) * (bar_w + bar_gap)
+		hud_push(v, bx, y_top + grid_size - bh, bar_w, bh, {tc.r, tc.g, tc.b, 0.85})
+	}
 	for i in 0 ..< 5 {
 		bc := BAND_RGB[i]
 		bh := max(4.0, grid_size * clamp(0.18 + s.band[i] * 0.82, 0.0, 1.0))
 		bx := bar_x + f32(i) * (bar_w + bar_gap)
-		hud_push(v, bx, y0 + grid_size - bh, bar_w, bh, {bc.r, bc.g, bc.b, 0.85})
+		hud_push(v, bx, y_bot + grid_size - bh, bar_w, bh, {bc.r, bc.g, bc.b, 0.85})
 	}
 }
 
@@ -257,6 +288,8 @@ view_draw_to :: proc(v: ^View, s: ^State, w, h: i32, target_fbo: u32) {
 	gl.Uniform3f(gl.GetUniformLocation(v.scene_prog, "u_cam"), cam.x, cam.y, max(cam.z, 0.5))
 	gl.Uniform1fv(gl.GetUniformLocation(v.scene_prog, "u_band"), 5, &s.band[0])
 	gl.Uniform1fv(gl.GetUniformLocation(v.scene_prog, "u_ripple"), 5, &s.ripple[0])
+	gl.Uniform1fv(gl.GetUniformLocation(v.scene_prog, "u_top_band"), 7, &s.top_band[0])
+	gl.Uniform1fv(gl.GetUniformLocation(v.scene_prog, "u_top_ripple"), 7, &s.top_ripple[0])
 	gl.Uniform4f(
 		gl.GetUniformLocation(v.scene_prog, "u_audio"),
 		s.audio[0],

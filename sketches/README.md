@@ -67,9 +67,11 @@ the same messages, except `=m2`, and is easier to change while it plays.
 
 ## prism: light through a prism, 4x4 step sequencer
 
-[`prism`](prism) combines an Odin OpenGL shader scene, SuperCollider, and a
-sequential 4x4 step sequencer in Mallorca. A ceiling spotlight shines through a
-five-band floating prism panel onto a matte plaster corner.
+[`prism`](prism) combines an Odin OpenGL shader scene, SuperCollider, and two
+sequential 4x4 step sequencers in Mallorca. An abstract overhead light filters
+through two stacked floating prisms — a wider seven-band upper prism (Lydian,
+an octave higher with longer sustain) above a five-band lower prism — onto a
+dark plaster wall against `#07070c`.
 
 `just sketch prism` builds and launches the shader window, opens
 `sketches/prism/prism.scd` in SuperCollider, and opens `prism.orca` in Mallorca.
@@ -80,10 +82,12 @@ audio levels back to the shader.
 
 | Message | Effect |
 | --- | --- |
-| `=s4` | One step of the 4x4 grid: `x`, `y`, prism `band` (`0`-`4`), and `note` (`0` = rest) |
+| `=s4` | Lower prism 4x4 step: `x`, `y`, `band` (`0`-`4`), and `note` (`0` = rest) |
+| `=t4` | Upper prism 4x4 step: `x`, `y`, `band` (`0`-`6`), and `note` (`0` = rest) |
 | `=l4` | Spotlight brightness, `aimX`, `aimY` (`i` = center), and room `space` |
 | `=c3` | Camera `yaw`, `pitch`, and `zoom` (`i` = reference framing) |
 
 Edit `sketches/prism/shaders/scene.frag` or `post.frag` while running to
-hot-reload shaders live. Drag to orbit, `Shift+Drag` to aim the spotlight,
-`1`-`5` to pulse bands directly, `H` for the 4x4 step HUD, and `R` to reset.
+hot-reload shaders live. Drag to orbit, `Shift+Drag` to aim the light, `1`-`5`
+to pulse lower bands, `Shift+1`-`7` to pulse upper bands, `H` for the 4x4 step
+HUD, and `R` to reset.

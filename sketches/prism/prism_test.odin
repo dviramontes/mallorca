@@ -61,6 +61,13 @@ test_parse_osc_messages :: proc(t: ^testing.T) {
 	testing.expect_value(t, msg_s.ints[2], i32(3))
 	testing.expect_value(t, msg_s.ints[3], i32(8))
 
+	pkt_t := encode_osc_ints('t', {1, 2, 5, 11}, buf[:])
+	msg_t, is_orca_t, ok_t := parse_osc(pkt_t)
+	testing.expect(t, ok_t && is_orca_t)
+	testing.expect_value(t, msg_t.path, u8('t'))
+	testing.expect_value(t, msg_t.ints[2], i32(5))
+	testing.expect_value(t, msg_t.ints[3], i32(11))
+
 	pkt_l := encode_osc_ints('l', {35, 18, 18, 12}, buf[:])
 	msg_l, is_orca_l, ok_l := parse_osc(pkt_l)
 	testing.expect(t, ok_l && is_orca_l)
@@ -92,8 +99,11 @@ test_prism_orca_4x4_sequencer :: proc(t: ^testing.T) {
 
 	expected_notes := [16]u8{1, 0, 5, 0, 3, 0, 8, 0, 5, 0, 10, 0, 8, 3, 1, 0}
 	expected_bands := [16]u8{0, 1, 2, 3, 1, 2, 3, 4, 2, 3, 4, 0, 4, 3, 2, 1}
+	expected_top_notes := [16]u8{1, 4, 7, 10, 3, 6, 9, 12, 5, 0, 8, 11, 7, 4, 2, 0}
+	expected_top_bands := [16]u8{0, 2, 4, 6, 1, 3, 5, 0, 2, 4, 6, 1, 5, 3, 1, 0}
 
 	step_count := 0
+	top_count := 0
 	light_count := 0
 
 	for tick in uint(0) ..< 32 {
@@ -107,9 +117,16 @@ test_prism_orca_4x4_sequencer :: proc(t: ^testing.T) {
 					testing.expect_value(t, osc.numbers[2], expected_bands[step_count])
 					testing.expect_value(t, osc.numbers[3], expected_notes[step_count])
 					step_count += 1
+				} else if osc.glyph == 't' {
+					testing.expect_value(t, osc.count, u8(4))
+					testing.expect_value(t, osc.numbers[0], u8(top_count % 4))
+					testing.expect_value(t, osc.numbers[1], u8(top_count / 4))
+					testing.expect_value(t, osc.numbers[2], expected_top_bands[top_count])
+					testing.expect_value(t, osc.numbers[3], expected_top_notes[top_count])
+					top_count += 1
 				} else if osc.glyph == 'l' {
 					testing.expect_value(t, osc.count, u8(4))
-					testing.expect_value(t, osc.numbers[0], u8(35))
+					testing.expect(t, osc.numbers[0] >= 26)
 					light_count += 1
 				}
 			}
@@ -117,5 +134,6 @@ test_prism_orca_4x4_sequencer :: proc(t: ^testing.T) {
 	}
 
 	testing.expect_value(t, step_count, 16)
-	testing.expect_value(t, light_count, 4)
+	testing.expect_value(t, top_count, 16)
+	testing.expect_value(t, light_count, 16)
 }

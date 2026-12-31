@@ -76,7 +76,7 @@ parse_osc :: proc(data: []u8) -> (message: Message, is_orca: bool, ok: bool) {
 		}
 	}
 	switch message.path {
-	case 's':
+	case 's', 't':
 		ok = message.count == 4
 		is_orca = ok
 	case 'l':

@@ -23,7 +23,8 @@ USAGE :: `prism: architectural light scene driven by Mallorca and SuperCollider.
 
 Messages (0 to z):
 
-    =s4 x y band note      step through the 4x4 grid (x 0-3, y 0-3, band 0-4, note 0=rest)
+    =s4 x y band note      lower prism 4x4 step (x 0-3, y 0-3, band 0-4, note 0=rest)
+    =t4 x y band note      upper prism 4x4 step (x 0-3, y 0-3, band 0-6, note 0=rest)
     =l4 lamp aimX aimY space
                            spotlight brightness, aim (i=center), room bloom and reverb
     =c3 yaw pitch zoom     camera offset (i=reference angle)
@@ -32,7 +33,8 @@ Controls:
     Drag         orbit camera
     Shift+Drag   aim spotlight
     Scroll       zoom
-    1-5          pulse prism bands 0-4
+    1-5          pulse lower prism bands 0-4
+    Shift+1-7    pulse upper prism bands 0-6
     H            toggle 4x4 step HUD
     R            reset camera and spotlight
     Escape       quit
@@ -84,6 +86,12 @@ pulse_band :: proc(s: ^State, band: int, strength: f32) {
 	s.ripple[b] = 0
 }
 
+pulse_top_band :: proc(s: ^State, band: int, strength: f32) {
+	b := clamp(band, 0, 6)
+	s.top_band[b] = min(1.45, max(s.top_band[b], strength))
+	s.top_ripple[b] = 0
+}
+
 apply_message :: proc(s: ^State, msg: Message) {
 	switch msg.path {
 	case 's':
@@ -101,6 +109,22 @@ apply_message :: proc(s: ^State, msg: Message) {
 			s.step_glow[idx] = 1.0
 		} else {
 			s.step_glow[idx] = max(s.step_glow[idx], 0.25)
+		}
+	case 't':
+		x := int(msg.ints[0]) % 4
+		y := int(msg.ints[1]) % 4
+		band := int(msg.ints[2]) % 7
+		note := msg.ints[3]
+		s.top_step_x = x
+		s.top_step_y = y
+		idx := y * 4 + x
+		s.top_step_band[idx] = band
+		if note > 0 {
+			strength := f32(0.60 + 0.45 * min(f32(note) / 24.0, 1.0))
+			pulse_top_band(s, band, strength)
+			s.top_step_glow[idx] = 1.0
+		} else {
+			s.top_step_glow[idx] = max(s.top_step_glow[idx], 0.25)
 		}
 	case 'l':
 		s.lamp_goal = f32(msg.ints[0]) / 35.0
@@ -139,9 +163,17 @@ state_update :: proc(s: ^State, dt: f32) {
 		s.ripple[i] += dt
 	}
 
+	top_band_decay := math.exp(-dt * (0.85 - s.space * 0.35))
+	for i in 0 ..< 7 {
+		s.top_band[i] *= top_band_decay
+		s.top_ripple[i] += dt
+	}
+
 	cell_decay := math.exp(-dt * 3.8)
+	top_cell_decay := math.exp(-dt * 1.6)
 	for i in 0 ..< 16 {
 		s.step_glow[i] *= cell_decay
+		s.top_step_glow[i] *= top_cell_decay
 	}
 }
 
@@ -171,9 +203,14 @@ key_callback :: proc "c" (window: glfw.WindowHandle, key, scancode, action, mods
 			s.cam_drag = {}
 			s.aim_drag = {}
 		}
-	case glfw.KEY_1 ..= glfw.KEY_5:
+	case glfw.KEY_1 ..= glfw.KEY_7:
 		if s != nil {
-			pulse_band(s, int(key - glfw.KEY_1), 1.0)
+			idx := int(key - glfw.KEY_1)
+			if (mods & glfw.MOD_SHIFT) != 0 {
+				pulse_top_band(s, idx, 1.0)
+			} else if idx < 5 {
+				pulse_band(s, idx, 1.0)
+			}
 		}
 	}
 }
